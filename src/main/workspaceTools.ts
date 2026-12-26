@@ -23,20 +23,23 @@ export function checkpointBusy(id: string) {
   return locked.has(id);
 }
 
-function stop(preview: Preview) {
-  const pid = preview.child?.pid;
-  if (pid) {
-    if (process.platform === 'win32') {
-      const result = spawnSync('taskkill', ['/pid', String(pid), '/t', '/f'], { windowsHide: true, timeout: 5000 });
-      if (result.status !== 0 && preview.child?.exitCode === null) throw new Error(result.stderr?.toString() || 'Cannot stop preview.');
-    } else {
-      try {
-        process.kill(-pid, 'SIGKILL');
-      } catch (error) {
-        if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error;
-      }
+/** Ends a process and everything it started; on POSIX it must have been spawned `detached`, as a group. `running`: whether it has not exited yet. */
+export function killTree(pid: number, running: () => boolean, failure: string) {
+  if (process.platform === 'win32') {
+    const result = spawnSync('taskkill', ['/pid', String(pid), '/t', '/f'], { windowsHide: true, timeout: 5000 });
+    if (result.status !== 0 && running()) throw new Error(result.stderr?.toString() || failure);
+  } else {
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error;
     }
   }
+}
+
+function stop(preview: Preview) {
+  const pid = preview.child?.pid;
+  if (pid) killTree(pid, () => preview.child?.exitCode === null, 'Cannot stop preview.');
   preview.child = undefined;
   preview.exit = 'Stopped';
 }

@@ -18,6 +18,14 @@ In an approved Chrome or Edge profile, choose **Request preview** in Missions �
 
 The browser panel can inspect the output, stop the server and open a ready preview in a new tab in that profile. Approving an Orbit preview also lets paired devices read static resources from that port while the preview runs. Don’t expose sensitive content. NAS clients can use checkpoints but cannot start or view a desktop preview.
 
+## Terminal and live browser
+
+On the desktop, open **Live** in Missions to run commands and view a local page side by side. Choose **Start terminal**. Commands run in the session’s folder with your permissions, in a shell without a TTY: interactive prompts and full-screen programs won’t work. Up and Down recall earlier commands. **Stop** ends the shell and everything it started.
+
+Start your dev server in the terminal, then choose one of the **Open** buttons for a local address in its output, or type the address and press Enter. **Use preview** opens a running preview. The browser opens only local addresses on `127.0.0.1`, `localhost` or `[::1]`. Links elsewhere are blocked, with an option to open them in the system browser. Pages have their own cookies and storage, which aren’t kept after you quit Arkride.
+
+The terminal and browser are only in the desktop app, not the browser extension or NAS clients. Switching tabs or closing Missions leaves the terminal running. Removing the session or quitting Arkride stops it.
+
 ## Checkpoints
 
 1. Wait for the workspace to be idle, enter a name and choose **Save checkpoint**. Checkpoints are local to the session and working folder. They persist in Arkride’s data directory, not the Git history. They may include secrets from non-ignored files; keep that directory private.

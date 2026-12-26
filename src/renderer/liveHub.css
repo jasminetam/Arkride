@@ -1,0 +1,98 @@
+.live-hub {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 18px;
+  height: 100%;
+  min-height: 0;
+  overflow-wrap: anywhere;
+}
+.live-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  min-height: 0;
+}
+.live-browser {
+  border-left: 1px solid var(--line);
+  padding-left: 18px;
+}
+.live-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.live-row h3 {
+  margin: 0;
+}
+.live-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.live-ok {
+  color: var(--ok);
+}
+.live-hub p {
+  margin: 0;
+}
+.live-hub code,
+.live-output,
+.live-command,
+.live-address {
+  font: 12px/1.6 var(--mono);
+  user-select: text;
+}
+.live-output {
+  flex: 1;
+  min-height: 120px;
+  margin: 0;
+  padding: 10px;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.live-command,
+.live-address {
+  min-width: 0;
+}
+.live-address {
+  flex: 1 1 180px;
+}
+.live-urls button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.live-blocked {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.live-view {
+  flex: 1;
+  min-height: 160px;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  text-align: center;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+@media (width < 900px) {
+  .live-hub {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(320px, 2fr) minmax(360px, 3fr);
+  }
+  .live-browser {
+    border-left: 0;
+    padding-left: 0;
+    border-top: 1px solid var(--line);
+    padding-top: 14px;
+  }
+}

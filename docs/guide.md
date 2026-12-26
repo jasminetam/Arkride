@@ -7,12 +7,13 @@ Open **Missions** in the title bar. Choose a project and session once, then swit
 - [Board](board.md) — find sessions across projects, queue tasks, check GitHub and hand work between desktop and NAS.
 - [Review](review.md) — review changes and feedback.
 - [Workspace](workspace.md) — manage checkpoints and previews.
+- [Live](workspace.md#terminal-and-live-browser) — run a terminal in the session folder beside a browser for its local dev server (desktop app only).
 - [Dispatch](dispatch.md) — manage the queue, schedules and limits.
 - [Teams](teams.md) — choose presets and manage project memory.
 
 ### Missions in Chrome and Edge
 
-Enable **Browser extension** in Settings → omp on Arkride desktop and approve the matching profile. Open **Missions** in the side panel. All five views use the desktop’s projects and sessions. Page control is not needed. In a narrow panel, scroll below the Board list for the selected session, queue, GitHub and handoff controls.
+Enable **Browser extension** in Settings → omp on Arkride desktop and approve the matching profile. Open **Missions** in the side panel. All views except **Live**, which is desktop only, use the desktop’s projects and sessions. Page control is not needed. In a narrow panel, scroll below the Board list for the selected session, queue, GitHub and handoff controls.
 
 - **Board** searches the desktop transcripts. Review the GitHub publication dialog before submitting a PR. **Handoff** can download a reviewed JSON file or import one from the desktop or NAS. These files are plain text.
 - **Review** accepts Before and After image files; use images captured at the same size. File comments, approvals and screenshots belong to this browser profile. **Workspace** can restore desktop files. Preview startup requires a separate confirmation on the desktop; see [Workspace](workspace.md).

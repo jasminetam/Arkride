@@ -1,6 +1,7 @@
 import type * as ElectronRuntime from 'electron';
 import type * as TrayRuntime from './background.ts';
 import type * as CompanionRuntime from './companion.ts';
+import type * as LiveViewRuntime from './liveView.ts';
 import { projectFolder, startWeb, webCipher } from './web.ts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -65,6 +66,8 @@ import { loadHistory } from './history.ts';
 import type { MissionHost } from './missionHost.ts';
 import { checkpointBusy, cleanupPreviews, workspaceTools } from './workspaceTools.ts';
 import { remotePreview } from '../shared/remotePreview.ts';
+import type { LiveViewAction } from '../shared/live.ts';
+import { Terminals } from './terminal.ts';
 
 // The same bundle runs under Node in the container, where Electron is not installed.
 const web = !process.versions.electron;
@@ -74,6 +77,7 @@ function desktop(): typeof ElectronRuntime {
 }
 const tray: typeof TrayRuntime | undefined = web ? undefined : require('./background.ts');
 const companions: typeof CompanionRuntime | undefined = web ? undefined : require('./companion.ts');
+const liveViews: typeof LiveViewRuntime | undefined = web ? undefined : require('./liveView.ts');
 const data = process.env.ARKRIDE_DATA || (web ? '/config/arkride' : adoptDataFolder(desktop().app.getPath('appData')));
 if (!web) desktop().app.setPath('userData', data);
 const workspaces = new Workspaces(join(data, 'workspaces'));
@@ -94,6 +98,11 @@ const MODE = updateMode(web || desktop().app.isPackaged, process.execPath, proce
 let window: ElectronRuntime.BrowserWindow | null = null;
 let background: Background | null = null;
 let companion: CompanionRuntime.Companion | undefined;
+/** The Live tab's browser in the window. */
+let liveView: LiveViewRuntime.LiveView | undefined;
+const terminals = new Terminals(event => {
+  if (window && !window.isDestroyed()) window.webContents.send('terminal', event);
+});
 /** A quit is under way: closing the window no longer hides it. */
 let quitting = false;
 let store: Store;
@@ -415,6 +424,7 @@ function session(id: string): Session {
 /** A copy that cannot be removed stays on disk; that does not undo what the user asked for. False when it did. */
 function removeWorkspace(project: Project, sessionId: string, workspace?: Workspace) {
   cleanupPreviews(sessionId);
+  terminals.cleanup(sessionId);
   return workspaces.remove(project, sessionId, workspace).then(
     () => true,
     (error: Error) => {
@@ -462,6 +472,7 @@ async function dropSessions(matches: (entry: { id: string; projectId: string }) 
   await Promise.all(
     dropped.map(async record => {
       cleanupPreviews(record.id);
+      terminals.cleanup(record.id);
       await sessions.get(record.id)?.delete();
       // Read now: the copy may have been under construction.
       const { workspace, isolated, projectId } = record;
@@ -1047,6 +1058,7 @@ const handlers = {
     const live = kept.flatMap(({ id }) => sessions.get(id) ?? []);
     for (const { id } of kept) {
       cleanupPreviews(id);
+      terminals.cleanup(id);
       sessions.delete(id);
     }
     changed();
@@ -1361,12 +1373,15 @@ const handlers = {
 
 export type Handlers = typeof handlers;
 
+/** Where a session's preview and terminal run. */
+function workingFolder(id: string) {
+  const record = recordOf(id);
+  if (record.isolated && !record.workspace) throw new Error('This session has no working copy.');
+  return sessionProject(id);
+}
+
 const requestPreview = remotePreview({
-  cwd(id) {
-    const record = recordOf(id);
-    if (record.isolated && !record.workspace) throw new Error('This session has no working copy.');
-    return sessionProject(id);
-  },
+  cwd: workingFolder,
   async confirm(message, detail) {
     reveal();
     const answer = await desktop().dialog.showMessageBox(window!, {
@@ -1528,6 +1543,40 @@ function registerDesktop() {
       }
     }
   });
+
+  // Not one of the handlers, so the paired browser, Orbit and the web client cannot run commands with it.
+  ipcMain.handle('terminal', (event, action: 'status' | 'start' | 'input' | 'stop' | 'clear', id: string, line?: string) => {
+    trustDesktop(event);
+    if (typeof id !== 'string') throw new Error('This session no longer exists');
+    switch (action) {
+      case 'status': {
+        const cwd = terminals.cwdOf(id);
+        if (cwd === undefined) return null;
+        // The session works elsewhere now, such as in a copy made since.
+        if (cwd !== workingFolder(id)) {
+          terminals.cleanup(id);
+          return null;
+        }
+        return terminals.status(id);
+      }
+      case 'start':
+        return terminals.start(id, workingFolder(id));
+      case 'input':
+        return terminals.input(id, line!);
+      case 'stop':
+        return terminals.stop(id);
+      case 'clear':
+        return terminals.clear(id);
+      default:
+        throw new Error('Unknown action');
+    }
+  });
+
+  // Not one of the handlers either: the browser it shows is part of this window.
+  ipcMain.handle('liveView', (event, action: LiveViewAction) => {
+    trustDesktop(event);
+    return liveView!.act(action);
+  });
 }
 
 function createWindow() {
@@ -1551,8 +1600,17 @@ function createWindow() {
   });
   // macOS has one menu for the whole app, set at start.
   if (!MAC) window.setMenu(null);
+  const shown = window;
+  const view = liveViews!.createLiveView(shown, state => {
+    if (!shown.isDestroyed()) shown.webContents.send('liveView', state);
+  });
+  liveView = view;
+  // A reloaded page has not placed it yet.
+  shown.webContents.on('dom-ready', () => view.hide());
   window.on('closed', () => {
     window = null;
+    view.destroy();
+    if (liveView === view) liveView = undefined;
     // It must not keep the app going by itself.
     companion?.destroy();
   });
@@ -1616,6 +1674,7 @@ function restoreWorkspaces() {
 function flush() {
   clearInterval(dispatchTimer);
   cleanupPreviews();
+  terminals.cleanup();
   saver.flush();
   clearInterval(updateTimer);
   clearInterval(quotaTimer);
