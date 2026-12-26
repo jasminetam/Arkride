@@ -25,6 +25,7 @@ import { Icon, StatusGlyph } from './Icon.tsx';
 import { Markdown } from './Markdown.tsx';
 import { Menu } from './Menu.tsx';
 import { Missions } from './Missions.tsx';
+import { LiveHub } from './LiveHub.tsx';
 import { AdvisorDialog } from './AdvisorDialog.tsx';
 import { askDialog } from './dialogQueue.ts';
 import { Frame, HotkeysDialog, ResumeDialog } from './CommandDialogs.tsx';
@@ -668,9 +669,33 @@ const LAYOUTS = [
   ['main', 'Orchestrator', 'viewMain'],
   ['split', 'Both', 'viewSplit'],
   ['workers', 'Workers', 'viewWorkers'],
+  ['live', 'Live', 'viewLive'],
 ] as const satisfies [Layout, string, string][];
 
-function TitleBar({ project, title, workers, layout, onMenu, onMissions }: { project?: string; title: string; workers: number; layout: Layout; onMenu?: () => void; onMissions: () => void }) {
+/** Which view buttons a window offers: Both needs room for two panes, the worker views workers, Live the desktop app and a session. */
+function offered(value: Layout, workers: number, live: boolean, narrow: boolean) {
+  if (value === 'live') return live;
+  if (value === 'main') return true;
+  return workers > 0 && !(narrow && value === 'split');
+}
+
+function TitleBar({
+  project,
+  title,
+  workers,
+  live,
+  layout,
+  onMenu,
+  onMissions,
+}: {
+  project?: string;
+  title: string;
+  workers: number;
+  live: boolean;
+  layout: Layout;
+  onMenu?: () => void;
+  onMissions: () => void;
+}) {
   const sidebarHidden = useStore(state => state.sidebarHidden);
   const toggleLabel = `${sidebarHidden ? 'Show' : 'Hide'} sidebar (${MAC ? 'Cmd' : 'Ctrl'}+B)`;
   return (
@@ -703,9 +728,9 @@ function TitleBar({ project, title, workers, layout, onMenu, onMissions }: { pro
       <button className="missions-open" aria-haspopup="dialog" onClick={onMissions}>
         Missions
       </button>
-      {workers > 0 && (
+      {(workers > 0 || live) && (
         <div className="segmented" role="group" aria-label="Show">
-          {LAYOUTS.filter(([value]) => !onMenu || value !== 'split').map(([value, label, icon]) => (
+          {LAYOUTS.filter(([value]) => offered(value, workers, live, !!onMenu)).map(([value, label, icon]) => (
             <button key={value} aria-pressed={layout === value} aria-label={label} title={label} onClick={() => set({ layout: value })}>
               <Icon name={icon} />
               <span className="segment-label">{label}</span>
@@ -1404,9 +1429,12 @@ export function App() {
   const info = app.sessions.find(entry => entry.id === sessionId);
   // A hidden worker opened on its own still needs its place.
   const workers = session ? tileWorkers(session, pins, drafts).length || Number(shownWorkers(session).some(({ meta }) => meta.id === workerId)) : 0;
+  const live = !!window.arkride.live && !!info && !!session;
+  // Live kept from a session that can't show it falls back like a view whose workers are gone.
+  const worked = layout === 'live' ? 'split' : layout;
   // Too narrow for both: a worker opened on its own takes the place, else the orchestrator has it.
-  const single = layout === 'split' ? (workerId ? 'workers' : 'main') : layout;
-  const shown = workers ? (narrow ? single : layout) : 'main';
+  const single = worked === 'split' ? (workerId ? 'workers' : 'main') : worked;
+  const shown = layout === 'live' && live ? 'live' : workers ? (narrow ? single : worked) : 'main';
 
   return (
     <div className="app" data-sidebar={!narrow && sidebarHidden ? 'hidden' : undefined}>
@@ -1414,6 +1442,7 @@ export function App() {
         project={project?.name}
         title={info?.title || 'New session'}
         workers={workers}
+        live={live}
         layout={shown}
         onMenu={narrow ? () => drawer.current?.showModal() : undefined}
         onMissions={() => setMissions(true)}
@@ -1430,8 +1459,18 @@ export function App() {
         </>
       )}
       <main className="stage" data-layout={shown}>
-        {info && session && shown !== 'workers' && <Orchestrator key={info.id} info={info} session={session} />}
-        {session && shown !== 'main' && <Workers session={session} />}
+        {info && session && shown !== 'workers' && !(shown === 'live' && narrow) && <Orchestrator key={info.id} info={info} session={session} />}
+        {session && (shown === 'split' || shown === 'workers') && <Workers session={session} />}
+        {shown === 'live' && (
+          <section className="pane live-stage" aria-label="Live">
+            <div className="pane-head">
+              <strong>Live</strong>
+            </div>
+            <div className="live-stage-body">
+              <LiveHub app={app} projectId={projectId ?? ''} sessionId={sessionId ?? ''} />
+            </div>
+          </section>
+        )}
         {!info && project && <NewSession key={project.id} project={project} defaults={app.settings.defaults} />}
         {!info && !project && (
           <section className="start">

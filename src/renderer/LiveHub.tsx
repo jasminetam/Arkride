@@ -9,7 +9,6 @@ interface Props {
   app: AppSnapshot;
   projectId: string;
   sessionId: string;
-  close: () => void;
 }
 type Live = NonNullable<typeof window.arkride.live>;
 
@@ -210,8 +209,8 @@ function LiveSession({ id, live }: { id: string; live: Live }) {
         )}
       </section>
       <div className="live-hub">
-        <Terminal id={id} live={live} terminal={terminal} cwd={selected?.path ?? terminal.term?.cwd ?? ''} openUrl={url => void browserRef.current?.open(url)} />
         <Browser id={id} live={live} controlRef={browserRef} />
+        <Terminal id={id} live={live} terminal={terminal} cwd={selected?.path ?? terminal.term?.cwd ?? ''} openUrl={url => void browserRef.current?.open(url)} />
       </div>
     </div>
   );
@@ -345,11 +344,8 @@ function Terminal({ id, live, terminal, cwd, openUrl }: { id: string; live: Live
   );
 }
 
-/** Another modal over Missions, such as a confirmation, would sit under the native view. */
-function covering(own: Element | null) {
-  for (const dialog of document.querySelectorAll('dialog[open]')) if (dialog !== own) return true;
-  return false;
-}
+/** Any dialog, such as Missions, Settings or the sidebar drawer, would sit under the native view. */
+const covering = () => !!document.querySelector('dialog[open]');
 
 function Browser({ id, live, controlRef }: { id: string; live: Live; controlRef: RefObject<BrowserControl | undefined> }) {
   const [state, setState] = useState<LiveViewState | null>(null);
@@ -432,8 +428,7 @@ function Browser({ id, live, controlRef }: { id: string; live: Live; controlRef:
   }, [call, id, live, navigate]);
 
   useEffect(() => {
-    const own = placeholder.current?.closest('dialog') ?? null;
-    const update = () => setCovered(covering(own));
+    const update = () => setCovered(covering());
     update();
     const observer = new MutationObserver(update);
     observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
@@ -455,13 +450,18 @@ function Browser({ id, live, controlRef }: { id: string; live: Live; controlRef:
     place();
     const observer = new ResizeObserver(schedule);
     observer.observe(node);
+    // The pane also moves without changing size, when the sidebar is resized, hidden or shown.
+    const stage = node.closest('.stage');
+    if (stage) observer.observe(stage);
     window.addEventListener('resize', schedule);
     document.addEventListener('scroll', schedule, true);
+    document.addEventListener('transitionend', schedule);
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
       window.removeEventListener('resize', schedule);
       document.removeEventListener('scroll', schedule, true);
+      document.removeEventListener('transitionend', schedule);
       void live.view({ type: 'hide' }).catch(() => {});
     };
   }, [active, covered, live]);

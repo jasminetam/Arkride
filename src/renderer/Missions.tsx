@@ -8,7 +8,6 @@ import { withMemory } from './projectMemory.ts';
 import { ReviewHub } from './ReviewHub.tsx';
 import { DispatchHub } from './DispatchHub.tsx';
 import { WorkspaceHub } from './WorkspaceHub.tsx';
-import { LiveHub } from './LiveHub.tsx';
 import { TeamsHub } from './TeamsHub.tsx';
 import './missions.css';
 
@@ -19,7 +18,7 @@ interface Props {
   close: () => void;
 }
 type BoardProps = Props & { selectSession: (id: string) => void };
-const tabs = ['Board', 'Review', 'Workspace', 'Live', 'Dispatch', 'Teams'] as const;
+const tabs = ['Board', 'Review', 'Workspace', 'Dispatch', 'Teams'] as const;
 
 export function Missions({ app, projectId: initialProject, sessionId: initialSession, close: onClose }: Props) {
   const [tab, setTab] = useState<(typeof tabs)[number]>('Board');
@@ -102,7 +101,6 @@ export function Missions({ app, projectId: initialProject, sessionId: initialSes
         {tab === 'Board' && <Board {...props} />}
         {tab === 'Review' && <ReviewHub {...props} />}
         {tab === 'Workspace' && <WorkspaceHub {...props} />}
-        {tab === 'Live' && <LiveHub {...props} />}
         {tab === 'Dispatch' && <DispatchHub {...props} />}
         {tab === 'Teams' && <TeamsHub {...props} />}
       </div>

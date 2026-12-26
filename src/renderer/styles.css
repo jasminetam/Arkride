@@ -243,7 +243,7 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
 
 /* Stage */
 .stage { min-width: 0; min-height: 0; display: grid; gap: 8px; padding: 0 8px 8px 0; }
-.stage[data-layout=split] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.stage[data-layout=split], .stage[data-layout=live] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
 .pane-head { display: flex; align-items: center; gap: 9px; min-height: 42px; padding: 6px 8px 6px 14px; flex: none; }
 .pane-head .faint { flex-shrink: 1; white-space: nowrap; }
@@ -1079,7 +1079,7 @@ input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
   .titlebar .brand { display: none; }
   .crumbs { padding-left: 0; }
   /* A column as wide as the panel, not as its longest unbroken text. */
-  .stage { grid-template-columns: minmax(0, 1fr); padding: 0 6px 6px; }
+  .stage, .stage[data-layout=live] { grid-template-columns: minmax(0, 1fr); padding: 0 6px 6px; }
   .transcript-inner { padding-inline: 14px; }
   .start { padding-inline: 10px; }
   .start h1 { overflow-wrap: anywhere; }

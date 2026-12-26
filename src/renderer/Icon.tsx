@@ -30,6 +30,7 @@ const FILLS: Partial<Record<string, string>> = {
   stop: 'M4.5 4.5h7v7h-7z',
   viewMain: 'M2 3h6v10H2z',
   viewWorkers: 'M8 3h6v10H8z',
+  viewLive: 'M2 3h12v3H2z',
   sidebar: 'M2 3h4v10H2z',
 };
 
@@ -37,6 +38,7 @@ const PATHS = {
   viewMain: 'M2 3h12v10H2z',
   viewSplit: 'M2 3h12v10H2zM8 3v10M5 6v4M11 6v4',
   viewWorkers: 'M2 3h12v10H2z',
+  viewLive: 'M2 3h12v10H2zM5 8.5l2 1.5-2 1.5M8.5 11.5h2.5',
   sidebar: 'M2 3h12v10H2zM6 3v10',
   plus: 'M8 3v10M3 8h10',
   list: 'M6.5 4h7M6.5 8h7M6.5 12h7',

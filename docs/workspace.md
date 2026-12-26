@@ -20,7 +20,7 @@ The browser panel can inspect the output, stop the server and open a ready previ
 
 ## Terminal and live browser
 
-On the desktop, open **Live** in Missions to run commands and view a local page side by side.
+On the desktop, choose **Live** in the title bar, next to **Workers**, while a session is open. It shows beside the orchestrator, with the browser above the terminal, or beside it when the window is wide. In a narrow window it takes the whole space; choose **Orchestrator** to go back.
 
 **App folder** lists the session’s folder and the app folders found up to three levels below it, such as folders with an `index.html`, `package.json` or `server.js`, with the most recently changed first. Arkride preselects the session’s folder when it holds an app, otherwise the most recently changed app folder. Pick another one, or use **Choose…** for any folder inside the session’s folder, and **Rescan** after adding one. The choice is saved per session. Changing it stops the folder’s server, and restarts a running terminal in the new folder.
 
@@ -30,7 +30,7 @@ Choose **Start terminal** to type your own commands. They run in the selected fo
 
 Once your dev server runs, choose one of the **Open** buttons for a local address in the terminal output, or type the address and press Enter. **Use preview** opens a running preview. The browser opens only local addresses on `127.0.0.1`, `localhost` or `[::1]`. Links elsewhere are blocked, with an option to open them in the system browser. Pages have their own cookies and storage, which aren’t kept after you quit Arkride.
 
-The terminal and browser are only in the desktop app, not the browser extension or NAS clients. Switching tabs or closing Missions leaves the terminal running. Removing the session or quitting Arkride stops it.
+The terminal and browser are only in the desktop app, not the browser extension or NAS clients. The page is hidden while a dialog such as Missions or Settings is open. Switching to another view or session leaves the terminal running. Removing the session or quitting Arkride stops it.
 
 ## Checkpoints
 

@@ -31,7 +31,7 @@ declare global {
   }
 }
 
-export type Layout = 'main' | 'split' | 'workers';
+export type Layout = 'main' | 'split' | 'workers' | 'live';
 
 /** Too narrow for the orchestrator and a worker side by side. */
 export const NARROW = matchMedia('(width < 640px)');
@@ -317,7 +317,7 @@ export async function openSession(sessionId: string, focused = false, reveal = t
   }
   let view = views.get(sessionId) ?? { layout: 'split', workerId: null };
   // What asked for an answer must not be hidden behind the workers.
-  if (focused && entry?.needsInput && (view.layout === 'workers' || (view.layout === 'split' && view.workerId && NARROW.matches))) {
+  if (focused && entry?.needsInput && (view.layout === 'workers' || ((view.layout === 'live' || (view.layout === 'split' && view.workerId)) && NARROW.matches))) {
     view = { layout: 'split', workerId: null };
   }
   set({ projectId, sessionId, session: null, ...view, ...leaveReview(sessionId) });
@@ -329,7 +329,7 @@ export async function openSession(sessionId: string, focused = false, reveal = t
 }
 
 export function showWorker(workerId: string | null) {
-  set({ workerId, layout: state.layout === 'main' ? 'split' : state.layout });
+  set({ workerId, layout: state.layout === 'main' || state.layout === 'live' ? 'split' : state.layout });
 }
 
 /** Worker ids repeat between sessions. */
