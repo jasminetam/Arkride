@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import type { AppSnapshot, SessionInfo } from '../shared/types.ts';
-import { LIVE_LOG_LIMIT, loopbackUrls, type LiveViewAction, type LiveViewState, type TerminalState } from '../shared/live.ts';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import type { AppSnapshot } from '../shared/types.ts';
+import { LIVE_LOG_LIMIT, loopbackUrls, type LiveRoots, type LiveViewAction, type LiveViewState, type ServeState, type TerminalState } from '../shared/live.ts';
 import { Icon } from './Icon.tsx';
 import { errorText } from './store.ts';
 import './liveHub.css';
@@ -25,43 +25,59 @@ export function LiveHub({ app, projectId, sessionId }: Props) {
   const item = app.sessions.find(session => session.projectId === projectId && session.id === sessionId);
   if (!item) return <p className="faint">Choose a session to preview its files or manage checkpoints.</p>;
   if (item.isolated && !item.hasCopy) return <p className="faint">This session has no working copy. Send another message to create one.</p>;
-  const folder = item.hasCopy ? '' : (app.projects.find(project => project.id === projectId)?.path ?? '');
-  return <LiveSession key={item.id} item={item} folder={folder} live={live} />;
+  return <LiveSession key={item.id} id={item.id} live={live} />;
 }
 
-function LiveSession({ item, folder, live }: { item: SessionInfo; folder: string; live: Live }) {
-  const openerRef = useRef<(url: string) => Promise<void>>(undefined);
-  return (
-    <div className="live-hub">
-      <Terminal item={item} folder={folder} live={live} openUrl={url => void openerRef.current?.(url)} />
-      <Browser id={item.id} live={live} openerRef={openerRef} />
-    </div>
-  );
-}
-
-function Terminal({ item, folder, live, openUrl }: { item: SessionInfo; folder: string; live: Live; openUrl: (url: string) => void }) {
-  const { id } = item;
-  const [term, setTerm] = useState<TerminalState | null>(null);
-  const [log, setLog] = useState('');
-  const [line, setLine] = useState('');
+/** One action at a time, with its failure shown next to the controls that started it. */
+function useRun() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  const output = useRef<HTMLPreElement>(null);
-  const atBottom = useRef(true);
-  const history = useRef<string[]>([]);
-  const position = useRef(0);
+  async function run(action: () => Promise<unknown>) {
+    setPending(true);
+    setError('');
+    try {
+      await action();
+    } catch (error) {
+      setError(errorText(error));
+    } finally {
+      setPending(false);
+    }
+  }
+  return { pending, error, setError, run };
+}
 
+interface TerminalModel {
+  term: TerminalState | null;
+  log: string;
+  setLog: (log: string) => void;
+  /** Replaces the state and output with what main returned; null when no terminal runs. */
+  show: (state: TerminalState | null) => void;
+  error: string;
+}
+
+/** The session's terminal as main reports it, with output appended as it arrives. */
+function useTerminal(id: string, live: Live): TerminalModel {
+  const [term, setTerm] = useState<TerminalState | null>(null);
+  const [log, setLog] = useState('');
+  const [error, setError] = useState('');
   useEffect(() => {
     let mounted = true;
     // Subscribed first: the status reply carries everything sent before it, later events append.
     const unsubscribe = live.onTerminal(event => {
       if (!mounted || event.id !== id) return;
-      if ('data' in event)
+      if ('data' in event) {
         setLog(log => {
           const next = log + event.data;
           return next.length > LIVE_LOG_LIMIT ? next.slice(-LIVE_LOG_LIMIT) : next;
         });
-      else setTerm(term => (term ? { ...term, running: false, exit: event.exit } : term));
+        return;
+      }
+      setTerm(term => (term ? { ...term, running: false, exit: event.exit } : term));
+      // The exit of a shell replaced after a folder change can arrive after its successor started.
+      void live.terminalStatus(id).then(
+        state => mounted && state && setTerm(state),
+        () => {},
+      );
     });
     void live.terminalStatus(id).then(
       state => {
@@ -76,22 +92,145 @@ function Terminal({ item, folder, live, openUrl }: { item: SessionInfo; folder: 
       unsubscribe();
     };
   }, [id, live]);
+  function show(state: TerminalState | null) {
+    setTerm(state);
+    setLog(state?.log ?? '');
+  }
+  return { term, log, setLog, show, error };
+}
+
+/** What the folder row and the terminal can ask of the browser pane. */
+interface BrowserControl {
+  open: (url: string) => Promise<void>;
+  /** Hides the page and forgets the session's address when the page comes from `origin`. */
+  forget: (origin: string) => void;
+}
+
+function LiveSession({ id, live }: { id: string; live: Live }) {
+  const terminal = useTerminal(id, live);
+  const browserRef = useRef<BrowserControl>(undefined);
+  const [roots, setRoots] = useState<LiveRoots | null>(null);
+  const [serve, setServe] = useState<ServeState | null>(null);
+  const { pending, error, setError, run } = useRun();
+
+  useEffect(() => {
+    let mounted = true;
+    void Promise.all([live.roots(id), live.serveStatus(id)]).then(
+      ([found, serving]) => {
+        if (!mounted) return;
+        setRoots(found);
+        setServe(serving);
+      },
+      error => mounted && setError(errorText(error)),
+    );
+    return () => {
+      mounted = false;
+    };
+  }, [id, live, setError]);
+
+  const selected = roots?.roots.find(root => root.relative === roots.selected);
+  const found = roots?.roots.filter(root => root.relative).length ?? 0;
+  /** Main stopped the terminal and the static server of the old folder; a running terminal follows the session to the new one. */
+  async function moved(next: LiveRoots | null) {
+    if (!next) return;
+    const restart = terminal.term?.running;
+    const served = serve;
+    setRoots(next);
+    const serving = await live.serveStatus(id);
+    setServe(serving);
+    // A page of the static server that just stopped can only fail from now on.
+    if (served && !serving) browserRef.current?.forget(new URL(served.url).origin);
+    terminal.show(restart ? await live.terminalStart(id) : await live.terminalStatus(id));
+  }
+  async function runCommand(command: string) {
+    if (!terminal.term?.running) terminal.show(await live.terminalStart(id));
+    await live.terminalInput(id, command);
+  }
+  return (
+    <div className="live-session">
+      <section className="live-roots" aria-label="App folder">
+        <div className="live-row">
+          <label className="live-root-choice">
+            App folder
+            <select aria-label="App folder" value={roots?.selected ?? ''} disabled={!roots || pending} onChange={event => void run(async () => moved(await live.selectRoot(id, event.target.value)))}>
+              {roots?.roots.map(root => (
+                <option key={root.relative} value={root.relative}>
+                  {`${root.nested ? '\u2003↳ ' : ''}${root.relative || 'Project folder'}${root.kinds.length ? ` · ${root.kinds.join(', ')}` : ''}`}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button disabled={pending} onClick={() => void run(async () => moved(await live.pickRoot(id)))}>
+            Choose…
+          </button>
+          <button className="icon-button" aria-label="Rescan" title="Rescan" disabled={pending} onClick={() => void run(async () => setRoots(await live.roots(id)))}>
+            <Icon name="refresh" />
+          </button>
+        </div>
+        {found > 1 && <p className="faint">Found {found} app folders. Pick the one you’re working on.</p>}
+        {selected && (
+          <div className="live-row">
+            {selected.commands.map(command => (
+              <button key={command} disabled={pending} onClick={() => void run(() => runCommand(command))}>
+                Run <code>{command}</code>
+              </button>
+            ))}
+            {serve ? (
+              <>
+                <span className="live-ok" role="status">
+                  Serving <code>{serve.url}</code>
+                </span>
+                <button disabled={pending} onClick={() => void run(async () => setServe(await live.serveStop(id)))}>
+                  Stop serving
+                </button>
+              </>
+            ) : (
+              selected.static && (
+                <button
+                  disabled={pending}
+                  onClick={() =>
+                    void run(async () => {
+                      const state = await live.serveStart(id);
+                      setServe(state);
+                      await browserRef.current?.open(state.url);
+                    })
+                  }
+                >
+                  Serve folder
+                </button>
+              )
+            )}
+            {!selected.commands.length && !selected.static && <p className="faint">No start command found here. Use the terminal, or choose another folder.</p>}
+          </div>
+        )}
+        {error && (
+          <p className="error-text" role="alert">
+            {error}
+          </p>
+        )}
+      </section>
+      <div className="live-hub">
+        <Terminal id={id} live={live} terminal={terminal} cwd={selected?.path ?? terminal.term?.cwd ?? ''} openUrl={url => void browserRef.current?.open(url)} />
+        <Browser id={id} live={live} controlRef={browserRef} />
+      </div>
+    </div>
+  );
+}
+
+function Terminal({ id, live, terminal, cwd, openUrl }: { id: string; live: Live; terminal: TerminalModel; cwd: string; openUrl: (url: string) => void }) {
+  const { term, log, setLog, show } = terminal;
+  const [line, setLine] = useState('');
+  const { pending, error, setError, run } = useRun();
+  const output = useRef<HTMLPreElement>(null);
+  const atBottom = useRef(true);
+  const history = useRef<string[]>([]);
+  const position = useRef(0);
+
   useLayoutEffect(() => {
     if (atBottom.current && output.current) output.current.scrollTop = output.current.scrollHeight;
   }, [log]);
   const urls = useMemo(() => loopbackUrls(log.slice(-URL_SCAN)), [log]);
 
-  async function run(action: () => Promise<void>) {
-    setPending(true);
-    setError('');
-    try {
-      await action();
-    } catch (error) {
-      setError(errorText(error));
-    } finally {
-      setPending(false);
-    }
-  }
   function send() {
     const text = line;
     const list = history.current;
@@ -110,7 +249,7 @@ function Terminal({ item, folder, live, openUrl }: { item: SessionInfo; folder: 
     setLine(list[next] ?? '');
   }
   const running = !!term?.running;
-  const cwd = term?.cwd || folder;
+  const shown = error || terminal.error;
   return (
     <section className="live-pane live-terminal" aria-label="Terminal">
       <div className="live-row">
@@ -120,7 +259,7 @@ function Terminal({ item, folder, live, openUrl }: { item: SessionInfo; folder: 
         </span>
         <span className="live-actions">
           {running ? (
-            <button disabled={pending} onClick={() => void run(async () => setTerm(await live.terminalStop(id)))}>
+            <button disabled={pending} onClick={() => void run(async () => show(await live.terminalStop(id)))}>
               Stop
             </button>
           ) : (
@@ -129,10 +268,8 @@ function Terminal({ item, folder, live, openUrl }: { item: SessionInfo; folder: 
               disabled={pending}
               onClick={() =>
                 void run(async () => {
-                  const state = await live.terminalStart(id);
                   atBottom.current = true;
-                  setTerm(state);
-                  setLog(state.log);
+                  show(await live.terminalStart(id));
                 })
               }
             >
@@ -152,18 +289,14 @@ function Terminal({ item, folder, live, openUrl }: { item: SessionInfo; folder: 
           </button>
         </span>
       </div>
-      <p className="faint live-folder">
-        {item.hasCopy ? 'Isolated copy' : 'Shared project'}
-        {cwd && (
-          <>
-            {' · '}
-            <code>{cwd}</code>
-          </>
-        )}
-      </p>
-      {error && (
+      {cwd && (
+        <p className="faint live-folder">
+          <code>{cwd}</code>
+        </p>
+      )}
+      {shown && (
         <p className="error-text" role="alert">
-          {error}
+          {shown}
         </p>
       )}
       <pre
@@ -218,7 +351,7 @@ function covering(own: Element | null) {
   return false;
 }
 
-function Browser({ id, live, openerRef }: { id: string; live: Live; openerRef: RefObject<((url: string) => Promise<void>) | undefined> }) {
+function Browser({ id, live, controlRef }: { id: string; live: Live; controlRef: RefObject<BrowserControl | undefined> }) {
   const [state, setState] = useState<LiveViewState | null>(null);
   const [active, setActive] = useState(false);
   const [address, setAddress] = useState(addresses.get(id) ?? '');
@@ -237,21 +370,34 @@ function Browser({ id, live, openerRef }: { id: string; live: Live; openerRef: R
       setError(errorText(error));
     }
   }
-  async function navigate(input: string) {
-    const typed = input.trim();
-    const url = /^[a-z][a-z\d+.-]*:\/\//i.test(typed) ? typed : `http://${typed}`;
-    setError('');
-    try {
-      const next = await live.view({ type: 'navigate', url });
-      setState(next);
-      addresses.set(id, next.url || url);
-      setAddress(next.url || url);
-      setActive(true);
-    } catch (error) {
-      setError(errorText(error));
-    }
-  }
-  openerRef.current = navigate;
+  const navigate = useCallback(
+    async (input: string) => {
+      const typed = input.trim();
+      const url = /^[a-z][a-z\d+.-]*:\/\//i.test(typed) ? typed : `http://${typed}`;
+      setError('');
+      try {
+        const next = await live.view({ type: 'navigate', url });
+        setState(next);
+        addresses.set(id, next.url || url);
+        setAddress(next.url || url);
+        setActive(true);
+      } catch (error) {
+        setError(errorText(error));
+      }
+    },
+    [id, live],
+  );
+  controlRef.current = {
+    open: navigate,
+    forget(origin) {
+      const current = state?.url || addresses.get(id);
+      if (!current || !URL.canParse(current) || new URL(current).origin !== origin) return;
+      addresses.delete(id);
+      setAddress('');
+      // Hiding follows from the placement effect's cleanup.
+      setActive(false);
+    },
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -283,7 +429,7 @@ function Browser({ id, live, openerRef }: { id: string; live: Live; openerRef: R
       mounted = false;
       unsubscribe();
     };
-  }, [call, id, live]);
+  }, [call, id, live, navigate]);
 
   useEffect(() => {
     const own = placeholder.current?.closest('dialog') ?? null;
@@ -383,7 +529,7 @@ function Browser({ id, live, openerRef }: { id: string; live: Live; openerRef: R
         </div>
       )}
       <div ref={placeholder} className="live-view">
-        {!active && <p className="faint">Start your dev server in the terminal, then open its local address.</p>}
+        {!active && <p className="faint">Serve the folder, or start your dev server in the terminal and open its local address.</p>}
         {active && covered && <p className="faint">The page is hidden while a dialog is open.</p>}
       </div>
     </section>

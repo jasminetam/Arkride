@@ -1,10 +1,46 @@
+.live-session {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: 100%;
+  min-height: 0;
+}
+.live-roots {
+  display: grid;
+  gap: 8px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.live-root-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 260px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.live-root-choice select {
+  flex: 1;
+  min-width: 0;
+  color: var(--fg);
+  text-overflow: ellipsis;
+}
+.live-roots button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .live-hub {
   display: grid;
   grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   gap: 18px;
-  height: 100%;
+  flex: 1;
   min-height: 0;
   overflow-wrap: anywhere;
+}
+.live-session p {
+  margin: 0;
 }
 .live-pane {
   display: flex;
@@ -35,10 +71,7 @@
 .live-ok {
   color: var(--ok);
 }
-.live-hub p {
-  margin: 0;
-}
-.live-hub code,
+.live-session code,
 .live-output,
 .live-command,
 .live-address {
@@ -85,7 +118,11 @@
   border-radius: 6px;
 }
 @media (width < 900px) {
+  .live-session {
+    height: auto;
+  }
   .live-hub {
+    flex: none;
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(320px, 2fr) minmax(360px, 3fr);
   }

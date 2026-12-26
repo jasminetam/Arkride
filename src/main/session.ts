@@ -73,6 +73,8 @@ export interface SessionRecord extends Assignment {
   removed?: string[];
   /** Whether the advisor is on; undefined leaves it to omp's settings. */
   advisor?: boolean;
+  /** The Live tab's chosen app folder, relative to the working folder with '/' separators; '' for the folder itself. */
+  liveRoot?: string;
   /** A fork's source transcript, until omp has saved the fork's own. */
   forkFrom?: string;
   /** Forked from a session no omp may resume. */

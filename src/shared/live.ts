@@ -11,6 +11,37 @@ export interface TerminalState {
 
 export type TerminalEvent = { id: string; data: string } | { id: string; exit: string };
 
+/** A folder in the session's working folder that looks like an app. */
+export interface LiveRoot {
+  /** Absolute. */
+  path: string;
+  /** Relative to the base, with '/' separators; '' for the base itself. */
+  relative: string;
+  /** Marker files found, such as 'index.html' or 'server.js'. */
+  kinds: string[];
+  /** Newest modification time (ms) of the regular files directly in the folder, 0 if none. */
+  modified: number;
+  /** Suggested start commands, best first, at most 4. */
+  commands: string[];
+  /** Has an index.html. */
+  static: boolean;
+  /** Inside another listed root other than the base. */
+  nested: boolean;
+}
+
+export interface LiveRoots {
+  base: string;
+  roots: LiveRoot[];
+  /** The relative path of the chosen root. */
+  selected: string;
+}
+
+export interface ServeState {
+  url: string;
+  /** Absolute. */
+  root: string;
+}
+
 /** CSS pixels, from getBoundingClientRect. */
 export interface LiveRect {
   x: number;

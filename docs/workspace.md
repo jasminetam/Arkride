@@ -20,9 +20,15 @@ The browser panel can inspect the output, stop the server and open a ready previ
 
 ## Terminal and live browser
 
-On the desktop, open **Live** in Missions to run commands and view a local page side by side. Choose **Start terminal**. Commands run in the session’s folder with your permissions, in a shell without a TTY: interactive prompts and full-screen programs won’t work. Up and Down recall earlier commands. **Stop** ends the shell and everything it started.
+On the desktop, open **Live** in Missions to run commands and view a local page side by side.
 
-Start your dev server in the terminal, then choose one of the **Open** buttons for a local address in its output, or type the address and press Enter. **Use preview** opens a running preview. The browser opens only local addresses on `127.0.0.1`, `localhost` or `[::1]`. Links elsewhere are blocked, with an option to open them in the system browser. Pages have their own cookies and storage, which aren’t kept after you quit Arkride.
+**App folder** lists the session’s folder and the app folders found up to three levels below it, such as folders with an `index.html`, `package.json` or `server.js`, with the most recently changed first. Arkride preselects the session’s folder when it holds an app, otherwise the most recently changed app folder. Pick another one, or use **Choose…** for any folder inside the session’s folder, and **Rescan** after adding one. The choice is saved per session. Changing it stops the folder’s server, and restarts a running terminal in the new folder.
+
+**Run** buttons suggest start commands for the selected folder, such as `npm install`, `npm run dev` or `node server.js`; choosing one starts the terminal if needed and runs it. For a folder with an `index.html`, **Serve folder** shows its files in the browser pane without any command. Arkride serves them read-only, to this computer only, until you choose **Stop serving**, change folder or quit.
+
+Choose **Start terminal** to type your own commands. They run in the selected folder with your permissions, in a shell without a TTY: interactive prompts and full-screen programs won’t work. Up and Down recall earlier commands. **Stop** ends the shell and everything it started.
+
+Once your dev server runs, choose one of the **Open** buttons for a local address in the terminal output, or type the address and press Enter. **Use preview** opens a running preview. The browser opens only local addresses on `127.0.0.1`, `localhost` or `[::1]`. Links elsewhere are blocked, with an option to open them in the system browser. Pages have their own cookies and storage, which aren’t kept after you quit Arkride.
 
 The terminal and browser are only in the desktop app, not the browser extension or NAS clients. Switching tabs or closing Missions leaves the terminal running. Removing the session or quitting Arkride stops it.
 

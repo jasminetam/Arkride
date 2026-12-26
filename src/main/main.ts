@@ -68,6 +68,8 @@ import { checkpointBusy, cleanupPreviews, workspaceTools } from './workspaceTool
 import { remotePreview } from '../shared/remotePreview.ts';
 import type { LiveViewAction } from '../shared/live.ts';
 import { Terminals } from './terminal.ts';
+import { listRoots, pickedRoot, rootFolder, selectedRoot } from './liveRoots.ts';
+import { StaticServers } from './liveServe.ts';
 
 // The same bundle runs under Node in the container, where Electron is not installed.
 const web = !process.versions.electron;
@@ -103,6 +105,7 @@ let liveView: LiveViewRuntime.LiveView | undefined;
 const terminals = new Terminals(event => {
   if (window && !window.isDestroyed()) window.webContents.send('terminal', event);
 });
+const staticServers = new StaticServers();
 /** A quit is under way: closing the window no longer hides it. */
 let quitting = false;
 let store: Store;
@@ -425,6 +428,7 @@ function session(id: string): Session {
 function removeWorkspace(project: Project, sessionId: string, workspace?: Workspace) {
   cleanupPreviews(sessionId);
   terminals.cleanup(sessionId);
+  staticServers.cleanup(sessionId);
   return workspaces.remove(project, sessionId, workspace).then(
     () => true,
     (error: Error) => {
@@ -473,6 +477,7 @@ async function dropSessions(matches: (entry: { id: string; projectId: string }) 
     dropped.map(async record => {
       cleanupPreviews(record.id);
       terminals.cleanup(record.id);
+      staticServers.cleanup(record.id);
       await sessions.get(record.id)?.delete();
       // Read now: the copy may have been under construction.
       const { workspace, isolated, projectId } = record;
@@ -1059,6 +1064,7 @@ const handlers = {
     for (const { id } of kept) {
       cleanupPreviews(id);
       terminals.cleanup(id);
+      staticServers.cleanup(id);
       sessions.delete(id);
     }
     changed();
@@ -1380,6 +1386,25 @@ function workingFolder(id: string) {
   return sessionProject(id);
 }
 
+/** The app folder the session's terminal and static server use. */
+function liveFolder(id: string) {
+  return selectedRoot(workingFolder(id), recordOf(id).liveRoot);
+}
+
+/** Saves the choice; what ran in another folder stops. */
+async function chooseLiveRoot(id: string, relative: string) {
+  const base = workingFolder(id);
+  const path = await rootFolder(base, relative);
+  const record = recordOf(id);
+  if (record.liveRoot !== relative) {
+    record.liveRoot = relative;
+    saver.save();
+  }
+  if (terminals.cwdOf(id) !== path) terminals.cleanup(id);
+  if (staticServers.status(id)?.root !== path) staticServers.cleanup(id);
+  return listRoots(base, relative);
+}
+
 const requestPreview = remotePreview({
   cwd: workingFolder,
   async confirm(message, detail) {
@@ -1545,28 +1570,70 @@ function registerDesktop() {
   });
 
   // Not one of the handlers, so the paired browser, Orbit and the web client cannot run commands with it.
-  ipcMain.handle('terminal', (event, action: 'status' | 'start' | 'input' | 'stop' | 'clear', id: string, line?: string) => {
+  ipcMain.handle('terminal', async (event, action: 'status' | 'start' | 'input' | 'stop' | 'clear', id: string, line?: string) => {
     trustDesktop(event);
     if (typeof id !== 'string') throw new Error('This session no longer exists');
     switch (action) {
       case 'status': {
         const cwd = terminals.cwdOf(id);
         if (cwd === undefined) return null;
-        // The session works elsewhere now, such as in a copy made since.
-        if (cwd !== workingFolder(id)) {
+        // The session works elsewhere now, such as in a copy made since, or its folder is gone.
+        if (cwd !== (await liveFolder(id).catch(() => undefined))) {
           terminals.cleanup(id);
           return null;
         }
         return terminals.status(id);
       }
       case 'start':
-        return terminals.start(id, workingFolder(id));
+        return terminals.start(id, await liveFolder(id));
       case 'input':
         return terminals.input(id, line!);
       case 'stop':
         return terminals.stop(id);
       case 'clear':
         return terminals.clear(id);
+      default:
+        throw new Error('Unknown action');
+    }
+  });
+
+  // Not one of the handlers either: they read the session's folders and serve their files.
+  ipcMain.handle('liveRoot', async (event, action: 'list' | 'select' | 'pick', id: string, relative?: string) => {
+    trustDesktop(event);
+    if (typeof id !== 'string') throw new Error('This session no longer exists');
+    switch (action) {
+      case 'list':
+        return listRoots(workingFolder(id), recordOf(id).liveRoot);
+      case 'select':
+        return chooseLiveRoot(id, relative!);
+      case 'pick': {
+        const base = workingFolder(id);
+        const { canceled, filePaths } = await desktop().dialog.showOpenDialog(window!, { properties: ['openDirectory'], defaultPath: base });
+        if (canceled || !filePaths[0]) return null;
+        return chooseLiveRoot(id, await pickedRoot(base, filePaths[0]));
+      }
+      default:
+        throw new Error('Unknown action');
+    }
+  });
+  ipcMain.handle('liveServe', async (event, action: 'start' | 'stop' | 'status', id: string) => {
+    trustDesktop(event);
+    if (typeof id !== 'string') throw new Error('This session no longer exists');
+    switch (action) {
+      case 'start':
+        return staticServers.start(id, await liveFolder(id));
+      case 'stop':
+        await staticServers.stop(id);
+        return null;
+      case 'status': {
+        const served = staticServers.status(id);
+        if (!served) return null;
+        if (served.root !== (await liveFolder(id).catch(() => undefined))) {
+          await staticServers.stop(id);
+          return null;
+        }
+        return served;
+      }
       default:
         throw new Error('Unknown action');
     }
@@ -1675,6 +1742,7 @@ function flush() {
   clearInterval(dispatchTimer);
   cleanupPreviews();
   terminals.cleanup();
+  staticServers.cleanup();
   saver.flush();
   clearInterval(updateTimer);
   clearInterval(quotaTimer);

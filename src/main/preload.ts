@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent, webUtils } from 'electron';
 import type { Browser, BrowserActionRequest, BrowserStatus, TabState } from '../shared/browser.ts';
-import type { LiveViewAction, LiveViewState, TerminalEvent, TerminalState } from '../shared/live.ts';
+import type { LiveRoots, LiveViewAction, LiveViewState, ServeState, TerminalEvent, TerminalState } from '../shared/live.ts';
 import type { ImageAttachment, Push } from '../shared/types.ts';
 import type { Handlers } from './main.ts';
 
@@ -15,7 +15,17 @@ export interface Bridge {
   browser?: Browser;
   /** The Live tab: a terminal per session and the window's browser for local servers. Desktop only. */
   live?: {
+    /** Scans the session's working folder; with the current choice. */
+    roots(id: string): Promise<LiveRoots>;
+    selectRoot(id: string, relative: string): Promise<LiveRoots>;
+    /** The system's folder dialog; null when cancelled. */
+    pickRoot(id: string): Promise<LiveRoots | null>;
+    /** Serves the chosen root's files on this computer. */
+    serveStart(id: string): Promise<ServeState>;
+    serveStop(id: string): Promise<null>;
+    serveStatus(id: string): Promise<ServeState | null>;
     terminalStatus(id: string): Promise<TerminalState | null>;
+    /** In the chosen root. */
     terminalStart(id: string): Promise<TerminalState>;
     terminalInput(id: string, line: string): Promise<void>;
     terminalStop(id: string): Promise<TerminalState | null>;
@@ -51,6 +61,12 @@ const bridge: Bridge = {
   pathFor: file => webUtils.getPathForFile(file),
   screenshot: () => ipcRenderer.invoke('screenshot'),
   live: {
+    roots: id => ipcRenderer.invoke('liveRoot', 'list', id),
+    selectRoot: (id, relative) => ipcRenderer.invoke('liveRoot', 'select', id, relative),
+    pickRoot: id => ipcRenderer.invoke('liveRoot', 'pick', id),
+    serveStart: id => ipcRenderer.invoke('liveServe', 'start', id),
+    serveStop: id => ipcRenderer.invoke('liveServe', 'stop', id),
+    serveStatus: id => ipcRenderer.invoke('liveServe', 'status', id),
     terminalStatus: id => ipcRenderer.invoke('terminal', 'status', id),
     terminalStart: id => ipcRenderer.invoke('terminal', 'start', id),
     terminalInput: (id, line) => ipcRenderer.invoke('terminal', 'input', id, line),
