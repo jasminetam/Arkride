@@ -439,10 +439,22 @@ function Browser({ id, live, controlRef }: { id: string; live: Live; controlRef:
     const node = placeholder.current;
     if (!active || covered || !node) return;
     let frame = 0;
+    // The native view draws over everything, so it covers only the part of its box the scrolling pane shows.
+    const scroller = node.closest<HTMLElement>('.live-stage-body');
     const place = () => {
       frame = 0;
-      const { x, y, width, height } = node.getBoundingClientRect();
-      void live.view({ type: 'show', rect: { x, y, width, height } }).then(setState, error => setError(errorText(error)));
+      let { left, top, right, bottom } = node.getBoundingClientRect();
+      if (scroller) {
+        const pane = scroller.getBoundingClientRect();
+        const paneLeft = pane.left + scroller.clientLeft;
+        const paneTop = pane.top + scroller.clientTop;
+        left = Math.max(left, paneLeft);
+        top = Math.max(top, paneTop);
+        right = Math.min(right, paneLeft + scroller.clientWidth);
+        bottom = Math.min(bottom, paneTop + scroller.clientHeight);
+      }
+      const action: LiveViewAction = right > left && bottom > top ? { type: 'show', rect: { x: left, y: top, width: right - left, height: bottom - top } } : { type: 'hide' };
+      void live.view(action).then(setState, error => setError(errorText(error)));
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(place);

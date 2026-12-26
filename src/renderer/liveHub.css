@@ -40,7 +40,8 @@
 }
 .live-hub {
   display: grid;
-  grid-template-rows: minmax(160px, 3fr) minmax(240px, 2fr);
+  /* At least the toolbar and the page's minimum, or the page would cover the terminal. */
+  grid-template-rows: minmax(min-content, 3fr) minmax(240px, 2fr);
   gap: 14px;
   flex: 1;
   min-height: 0;
