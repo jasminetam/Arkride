@@ -31,24 +31,26 @@ test('a summary alone selects the activity or the applicable concurrent scene', 
   assert.equal(companionScene({ ...running, workers: 2, others: 1 }), 'multiSessionWorkers');
 });
 
-const concurrent = ['multiWorker', 'multiSession', 'multiSessionWorkers'];
+const concurrent = { multiWorker: 38, multiSession: 38, multiSessionWorkers: 74 };
 
-test('each concurrent scene has 18 synchronized team routines plus the original pair', () => {
+test('concurrent scenes have distinct synchronized team routines before the original pair', () => {
   const names = Object.values(VARIANTS)
     .flat()
     .map(variant => variant.name);
   const movements = new Set<string>();
-  for (const scene of concurrent) {
+  for (const [scene, minimum] of Object.entries(concurrent)) {
     const variants = VARIANTS[scene]!;
-    assert.equal(variants.length, 20, scene);
+    assert.ok(variants.length >= minimum, `${scene} needs at least ${minimum} routines`);
     for (const [i, { name, tracks }] of variants.entries()) {
       assert.equal(names.indexOf(name), names.lastIndexOf(name), name);
       const movement = JSON.stringify(tracks);
       assert.ok(!movements.has(movement), name);
       movements.add(movement);
-      if (i >= 18) continue;
+      if (i >= variants.length - 2) continue;
+      for (const [part, poses] of Object.entries(tracks)) {
+        assert.equal(poses.length, tracks.body!.length, `${name}: ${part} timing`);
+      }
       for (const part of ['body', 'gaze', 'handL', 'handR', 'mateL', 'mateR']) {
-        assert.equal(tracks[part]?.length, tracks.body!.length, `${name}: ${part} timing`);
         assert.ok(new Set(tracks[part]).size > 1, `${name}: ${part} must move`);
       }
     }
@@ -56,7 +58,7 @@ test('each concurrent scene has 18 synchronized team routines plus the original 
 });
 
 test('each concurrent scene rotates without immediately repeating any movement', () => {
-  for (const scene of concurrent) {
+  for (const scene of Object.keys(concurrent)) {
     const variants = VARIANTS[scene]!;
     for (const { name } of variants) {
       const next = pickVariant(scene, name, false);

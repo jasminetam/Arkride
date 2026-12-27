@@ -4,6 +4,9 @@
  */
 
 import type { CompanionState } from '../shared/companion.ts';
+import { ensembleRoutines } from './companionEnsemble.ts';
+import { sessionRoutines } from './companionSessions.ts';
+import { ball, basket, HIDDEN, highL, highR, lowL, lowR, move, palmL, palmR, size, sky, team, topL, topR, turn } from './companionTeam.ts';
 
 export function companionWorkers(state: CompanionState): number {
   return state.sessions?.reduce((total, row) => total + (row.mood === 'running' ? row.workers : 0), 0) ?? state.workers;
@@ -31,12 +34,7 @@ export interface Variant {
 
 const times = (count: number, ...poses: Pose[]) => Array.from({ length: count }, () => poses).flat();
 const hold = (count: number, pose: Pose) => times(count, pose);
-const move = (x: number, y: number) => `translate(${x}px, ${y}px)`;
-const turn = (deg: number) => `rotate(${deg}deg)`;
-const size = (x: number, y = x) => `scale(${x}, ${y})`;
-const ball = (x: number, y: number): Pose => [move(x, y), 1];
 const SHOWN: Pose = ['', 1];
-const HIDDEN: Pose = ['', 0];
 /** Closes the open eyes and shows the shut ones for as long as the other tracks' frames say. */
 const asleep = { open: hold(6, HIDDEN), shut: hold(6, SHOWN) };
 const smiling = { open: hold(5, HIDDEN), happy: hold(5, SHOWN) };
@@ -55,73 +53,6 @@ function juggled(lag: number): Pose[] {
 }
 
 const blinks: Pose[] = ['', size(1, 0.08), '', '', '', size(1, 0.08), '', size(1, 0.08), '', ''];
-
-// The lead's hands travel with the body. A raised hand cues the teammate on that side.
-function lead(body: string, gaze: string, handL: string, handR: string) {
-  return { body, gaze, handL, handR };
-}
-
-const captain = {
-  ready: lead('', '', move(6, 4), move(-6, 4)),
-  crouch: lead(size(1.08, 0.88), move(0, 5), move(8, 12), move(-8, 12)),
-  jump: lead(move(0, -22), move(0, -6), move(-8, -18), move(8, -18)),
-  reach: lead(move(0, -6), move(0, -7), move(12, -52), move(-12, -52)),
-  spread: lead(size(1.04, 0.97), move(0, -2), move(-16, -10), move(16, -10)),
-  gather: lead(move(0, -3), move(0, 6), move(32, 9), move(-32, 9)),
-  left: lead(turn(-7), move(-8, 0), move(-8, -8), move(-12, 8)),
-  right: lead(turn(7), move(8, 0), move(12, 8), move(8, -8)),
-  lobL: lead(turn(-5), move(-6, -6), move(-4, -40), move(-8, 4)),
-  lobR: lead(turn(5), move(6, -6), move(8, 4), move(4, -40)),
-  scoopL: lead(move(-6, 2), move(-7, 5), move(-6, 16), move(-14, 8)),
-  scoopR: lead(move(6, 2), move(7, 5), move(14, 8), move(6, 16)),
-};
-
-// X is inward for either teammate. The inner hand can signal independently of the hop.
-const partner = {
-  wait: [0, 0, 0],
-  meet: [12, 0, -6],
-  clap: [8, -6, -18],
-  duck: [-3, 14, 6],
-  back: [-15, 0, -4],
-  lift: [0, -26, -12],
-  peak: [4, -60, -4],
-  wing: [-14, -42, -14],
-  dive: [14, -32, 8],
-  wave: [0, 0, -22],
-} as const;
-
-// Frequent hand-off points, relative to the balls' shared resting position.
-const palmL = ball(-56, 0);
-const palmR = ball(56, 0);
-const highL = ball(-52, -36);
-const highR = ball(52, -36);
-const topL = ball(-62, -62);
-const topR = ball(62, -62);
-const sky = ball(0, -80);
-const lowL = ball(-54, 22);
-const lowR = ball(54, 22);
-const basket = ball(0, 28);
-
-type Beat = [lead: keyof typeof captain, left: keyof typeof partner, right: keyof typeof partner, first?: Pose, second?: Pose, third?: Pose];
-
-/** One row per beat, so catches, glances and hand-offs stay on the same frame. */
-function team(name: string, beats: Beat[]): Variant {
-  const tracks: Variant['tracks'] = {};
-  for (const part of ['body', 'gaze', 'handL', 'handR'] as const) tracks[part] = beats.map(([cue]) => captain[cue][part]);
-  for (const side of ['L', 'R'] as const) {
-    const index = side === 'L' ? 1 : 2;
-    const inward = side === 'L' ? 1 : -1;
-    tracks[`mate${side}`] = beats.map(beat => {
-      const [x, y] = partner[beat[index]];
-      return move(inward * x, y);
-    });
-    tracks[`mateHand${side}`] = beats.map(beat => move(0, partner[beat[index]][2]));
-  }
-  for (const index of [3, 4, 5] as const) {
-    if (beats.some(beat => beat[index])) tracks[`ball${index - 2}`] = beats.map(beat => beat[index] ?? HIDDEN);
-  }
-  return { name, seconds: (beats.length + 1) * 0.46, tracks };
-}
 
 export const VARIANTS: Record<string, Variant[]> = {
   idle: [
@@ -819,6 +750,170 @@ export const VARIANTS: Record<string, Variant[]> = {
       ['left', 'wave', 'meet'],
       ['right', 'meet', 'wave'],
     ]),
+    team('keystoneArch', [
+      ['crouch', 'duck', 'duck', lowL, lowR],
+      ['gather', 'meet', 'meet', palmL, palmR, basket],
+      ['lobL', 'dive', 'meet', highL, palmR, ball(-30, -14)],
+      ['reach', 'lift', 'dive', highL, highR, ball(-18, -62)],
+      ['jump', 'peak', 'peak', ball(-38, -60), ball(38, -60), sky],
+      ['spread', 'dive', 'dive', ball(-38, -50), ball(38, -50), ball(0, -68)],
+      ['ready', 'clap', 'clap'],
+    ]),
+    team('rivetPress', [
+      ['left', 'meet', 'back', palmL],
+      ['gather', 'clap', 'meet', basket],
+      ['lobR', 'meet', 'lift', basket, highR],
+      ['reach', 'meet', 'dive', basket, ball(0, -52)],
+      ['crouch', 'duck', 'duck', ball(0, 34), ball(0, 12)],
+      ['gather', 'meet', 'meet', basket, ball(0, 6)],
+      ['scoopR', 'wave', 'duck', lowR, palmR],
+    ]),
+    team('axleFit', [
+      ['gather', 'back', 'back', ball(-84, 0), ball(84, 0), basket],
+      ['spread', 'meet', 'meet', palmL, palmR, ball(0, 0)],
+      ['left', 'clap', 'meet', ball(-26, 0), palmR, ball(0, 0)],
+      ['right', 'meet', 'clap', ball(-26, 0), ball(26, 0), ball(0, 0)],
+      ['jump', 'lift', 'lift', ball(-18, -40), ball(18, -4), ball(0, -22)],
+      ['gather', 'duck', 'duck', ball(18, 6), ball(-18, 42), ball(0, 24)],
+      ['ready', 'wave', 'wave', ball(26, 0), ball(-26, 0), ball(0, 0)],
+    ]),
+    team('mastRigging', [
+      ['scoopR', 'wait', 'duck', lowR, basket],
+      ['right', 'meet', 'clap', palmR, basket],
+      ['lobR', 'meet', 'dive', highR, basket],
+      ['reach', 'lift', 'peak', ball(18, -58), basket],
+      ['lobL', 'dive', 'lift', ball(0, -62), basket, highL],
+      ['reach', 'peak', 'dive', ball(0, -62), basket, ball(-24, -62)],
+      ['spread', 'wing', 'back', ball(0, -62), basket, ball(-46, -48)],
+    ]),
+    team('nestingCradle', [
+      ['scoopL', 'duck', 'back', lowL],
+      ['gather', 'meet', 'duck', ball(-20, 28), lowR],
+      ['gather', 'meet', 'meet', ball(-20, 28), ball(20, 28)],
+      ['reach', 'wing', 'wing', ball(-20, 28), ball(20, 28), sky],
+      ['crouch', 'duck', 'duck', ball(-26, 34), ball(26, 34), ball(0, 20)],
+      ['spread', 'clap', 'clap', ball(-20, 20), ball(20, 20), ball(0, 0)],
+    ]),
+    team('zipperJoin', [
+      ['spread', 'back', 'back', palmL, palmR],
+      ['scoopL', 'duck', 'meet', ball(-12, 22), palmR],
+      ['right', 'meet', 'clap', ball(-12, 22), ball(12, 0)],
+      ['lobL', 'lift', 'meet', ball(-12, -22), ball(12, 0)],
+      ['lobR', 'dive', 'wing', ball(-12, -22), ball(12, -44)],
+      ['reach', 'peak', 'lift', ball(-12, -66), ball(12, -44)],
+      ['jump', 'clap', 'clap', ball(-12, -66), ball(12, -66)],
+    ]),
+    team('signalSemaphore', [
+      ['ready', 'meet', 'meet'],
+      ['lobL', 'wave', 'duck'],
+      ['spread', 'lift', 'back'],
+      ['lobR', 'wing', 'clap'],
+      ['right', 'back', 'wing'],
+      ['gather', 'meet', 'meet'],
+      ['reach', 'wave', 'wave'],
+    ]),
+    team('silentCountdown', [
+      ['reach', 'peak', 'peak'],
+      ['lobL', 'peak', 'dive'],
+      ['left', 'lift', 'meet'],
+      ['gather', 'meet', 'duck'],
+      ['crouch', 'duck', 'duck'],
+      ['crouch', 'duck', 'duck'],
+      ['jump', 'wing', 'wing'],
+      ['spread', 'wave', 'wave'],
+    ]),
+    team('handshakeChain', [
+      ['left', 'meet', 'wait'],
+      ['scoopL', 'duck', 'wait'],
+      ['left', 'clap', 'wait'],
+      ['gather', 'wave', 'meet'],
+      ['scoopR', 'back', 'duck'],
+      ['right', 'back', 'clap'],
+      ['spread', 'meet', 'meet'],
+      ['ready', 'back', 'back'],
+    ]),
+    team('trafficMarshal', [
+      ['lobR', 'back', 'wave'],
+      ['left', 'meet', 'wave'],
+      ['crouch', 'dive', 'wave'],
+      ['lobL', 'peak', 'meet'],
+      ['spread', 'wing', 'dive'],
+      ['right', 'back', 'peak'],
+      ['ready', 'wait', 'lift'],
+    ]),
+    team('crewCurtain', [
+      ['gather', 'meet', 'meet'],
+      ['lobL', 'dive', 'meet'],
+      ['reach', 'peak', 'dive'],
+      ['spread', 'wing', 'peak'],
+      ['jump', 'back', 'wing'],
+      ['crouch', 'back', 'back'],
+      ['ready', 'clap', 'clap'],
+    ]),
+    team('palmPassword', [
+      ['ready', 'wait', 'wait'],
+      ['spread', 'wave', 'wave'],
+      ['ready', 'wait', 'wait'],
+      ['spread', 'wave', 'wave'],
+      ['gather', 'meet', 'meet'],
+      ['left', 'clap', 'meet'],
+      ['lobR', 'meet', 'lift'],
+      ['reach', 'lift', 'clap'],
+    ]),
+    team('switchyardRelay', [
+      ['left', 'meet', 'duck', palmL, lowR],
+      ['gather', 'wave', 'meet', basket, palmR],
+      ['lobR', 'back', 'lift', basket, highR],
+      ['reach', 'dive', 'wing', basket, sky],
+      ['lobL', 'peak', 'wave', ball(28, 18), topL],
+      ['right', 'lift', 'meet', palmR, highL],
+      ['spread', 'meet', 'clap', highR, palmL],
+    ]),
+    team('skipPass', [
+      ['lobL', 'lift', 'wait', highL],
+      ['scoopL', 'duck', 'wait', lowL],
+      ['left', 'clap', 'meet', ball(-26, -18)],
+      ['crouch', 'meet', 'duck', basket],
+      ['right', 'wait', 'clap', ball(26, -8)],
+      ['scoopR', 'wait', 'duck', lowR],
+      ['right', 'wave', 'meet', palmR],
+    ]),
+    team('courierDetour', [
+      ['right', 'duck', 'meet', palmR],
+      ['lobR', 'wait', 'wing', ball(84, -42)],
+      ['reach', 'wave', 'peak', topR],
+      ['jump', 'lift', 'dive', sky],
+      ['gather', 'meet', 'clap', basket],
+      ['scoopL', 'duck', 'back', lowL],
+      ['left', 'back', 'wave', ball(-84, 0)],
+    ]),
+    team('delayedDispatch', [
+      ['scoopL', 'duck', 'wait', lowL],
+      ['left', 'meet', 'back', palmL, lowL],
+      ['lobL', 'dive', 'duck', highL, palmL],
+      ['reach', 'lift', 'lift', sky, highL],
+      ['lobR', 'wave', 'dive', highR, sky],
+      ['right', 'wait', 'meet', palmR, highR],
+      ['scoopR', 'clap', 'duck', lowR, palmR],
+    ]),
+    team('reboundReturn', [
+      ['scoopR', 'back', 'duck', lowR],
+      ['gather', 'meet', 'clap', basket],
+      ['lobL', 'dive', 'wait', highL],
+      ['left', 'wing', 'wait', ball(-84, -42)],
+      ['lobL', 'peak', 'wave', topL],
+      ['reach', 'lift', 'dive', ball(0, -50)],
+      ['right', 'meet', 'clap', palmR],
+    ]),
+    team('relayFinishLine', [
+      ['scoopL', 'duck', 'back', lowL, palmR],
+      ['left', 'meet', 'lift', palmL, highR],
+      ['spread', 'clap', 'peak', ball(-26, 0), topR],
+      ['jump', 'lift', 'dive', ball(0, -22), highR],
+      ['right', 'wave', 'meet', ball(28, 0), palmR],
+      ['scoopR', 'back', 'duck', lowR, ball(80, 22)],
+      ['lobR', 'clap', 'wing', highR, ball(80, -42)],
+    ]),
     {
       name: 'bankFormation',
       seconds: 3.6,
@@ -990,6 +1085,7 @@ export const VARIANTS: Record<string, Variant[]> = {
       ['right', 'wave', 'meet', palmR],
       ['lobR', 'lift', 'wing', topR],
     ]),
+    ...sessionRoutines,
     {
       name: 'bounceBetween',
       seconds: 3.6,
@@ -1165,6 +1261,7 @@ export const VARIANTS: Record<string, Variant[]> = {
       ['gather', 'wave', 'wave', ball(-16, 26), ball(16, 26), basket],
       ['jump', 'lift', 'lift'],
     ]),
+    ...ensembleRoutines,
     {
       name: 'dispatchPairs',
       seconds: 3.6,

@@ -1,9 +1,11 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { Browser, BrowserActionRequest, BrowserStatus, TabState } from '../shared/browser.ts';
+import type { CompanionDraft } from '../shared/companion.ts';
 import type { ImageAttachment, Push } from '../shared/types.ts';
 import type { Handlers } from './main.ts';
 
 export interface Bridge {
+  onCompanionDraft?: (accept: (draft: CompanionDraft) => Promise<boolean>) => void;
   browserAccess?: (action: BrowserActionRequest, id?: string) => Promise<BrowserStatus>;
   onBrowserTabs?: (listener: (state: TabState) => void) => void;
   /** Where a chosen or dropped file is on disk, or '' for one that is nowhere, like a pasted picture. */
@@ -17,6 +19,17 @@ export interface Bridge {
 }
 
 const bridge: Bridge = {
+  onCompanionDraft: accept => {
+    ipcRenderer.on('companion:draft', (event, draft: CompanionDraft) => {
+      const port = event.ports[0]!;
+      void accept(draft)
+        .then(
+          ok => port.postMessage(ok),
+          () => port.postMessage(false),
+        )
+        .finally(() => port.close());
+    });
+  },
   browserAccess: (action, id) => ipcRenderer.invoke('browserAccess', action, id),
   onBrowserTabs: listener => {
     let updated = false;

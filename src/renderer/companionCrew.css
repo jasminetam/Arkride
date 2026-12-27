@@ -1,0 +1,214 @@
+.stage:has(.crew-art) > [data-part='body'] > .pose,
+.crew-panel {
+  --accent: var(--crew-color);
+}
+.stage:has(.crew-art) > [data-part='body'] > .pose .shell {
+  fill: color-mix(in srgb, var(--crew-color) 17%, #100f14);
+}
+.pose:has(.crew-art) .bulb {
+  stroke: color-mix(in srgb, var(--crew-color), white);
+}
+.crew-art {
+  color: var(--crew-color);
+}
+.crew-panel {
+  position: absolute;
+  inset: 4px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  line-height: 1.35;
+  font-size: 13px;
+  overflow: hidden;
+}
+.crew-panel header,
+.crew-portraits,
+.crew-name,
+.crew-weather,
+.crew-entry,
+.crew-scroll > button {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.crew-panel header {
+  padding: 5px;
+  border-bottom: 1px solid var(--line);
+  gap: 2px;
+  justify-content: space-between;
+}
+.crew-panel header button {
+  padding: 6px;
+  color: var(--fg);
+  border: 0;
+  background: none;
+}
+.crew-panel button[aria-pressed='true'] {
+  color: var(--accent);
+  background: color-mix(in srgb, currentColor 15%, var(--panel));
+  border-color: currentColor;
+}
+.crew-panel button:focus-visible,
+.crew-panel input:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 1px;
+}
+.crew-scroll {
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 10px;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.crew-scroll > * {
+  flex-shrink: 0;
+}
+.crew-scroll > button {
+  padding: 4px 7px;
+  justify-content: space-between;
+  min-height: 27px;
+}
+.crew-scroll > button:disabled {
+  color: var(--muted);
+  border-color: var(--line);
+  opacity: 1;
+}
+.crew-scroll p,
+.crew-scroll small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.crew-scroll strong {
+  color: var(--accent);
+}
+.crew-portraits {
+  margin: 2px 0 5px;
+  gap: 4px;
+}
+.crew-portraits button {
+  padding: 5px 0;
+  flex: 1;
+  justify-content: center;
+  border-color: var(--line);
+}
+.crew-portraits button[aria-pressed='true'] {
+  border-color: currentColor;
+  box-shadow: 0 2px currentColor;
+}
+.crew-name input {
+  min-width: 0;
+  flex: 1;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  padding: 5px 7px;
+  border-radius: 5px;
+  user-select: text;
+}
+.crew-weather {
+  padding: 5px 0;
+  accent-color: var(--accent);
+}
+.crew-entry {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px;
+  padding-block: 4px;
+  border-top: 1px solid var(--line);
+}
+.crew-entry p {
+  width: 100%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .crew-art g,
+  .crew-page {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  .crew-check {
+    animation: crew-sort 7s ease-in-out infinite;
+  }
+  .crew-lens {
+    animation: crew-inspect 6s ease-in-out infinite;
+  }
+  .crew-dash {
+    animation: crew-spark 4s ease-in-out infinite;
+  }
+  .crew-art .crew-page {
+    transform-origin: left;
+    animation: crew-turn 8s ease-in-out infinite;
+  }
+  .crew-cog {
+    animation: crew-wind 5s ease-in-out infinite;
+  }
+}
+@keyframes crew-sort {
+  0%,
+  24%,
+  100% {
+    transform: none;
+  }
+  6% {
+    transform: rotate(12deg);
+  }
+  13% {
+    transform: translateY(-6px) rotate(-10deg);
+  }
+  20% {
+    transform: translateY(1px);
+  }
+}
+@keyframes crew-inspect {
+  0%,
+  38%,
+  100% {
+    transform: none;
+  }
+  10%,
+  22% {
+    transform: translate(-14px, -2px);
+  }
+  16% {
+    transform: translate(-14px, -2px) scale(1.14);
+  }
+}
+@keyframes crew-spark {
+  0%,
+  8%,
+  17%,
+  100% {
+    transform: none;
+  }
+  4%,
+  12% {
+    transform: translateY(-3px) scale(1.08);
+  }
+}
+@keyframes crew-turn {
+  0%,
+  25%,
+  100% {
+    transform: none;
+  }
+  12%,
+  18% {
+    transform: scaleX(-1);
+  }
+}
+@keyframes crew-wind {
+  0% {
+    transform: none;
+  }
+  14%,
+  30% {
+    transform: rotate(135deg);
+  }
+  42%,
+  100% {
+    transform: rotate(360deg);
+  }
+}

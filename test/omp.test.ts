@@ -502,6 +502,37 @@ async function fakeSession(t: TestContext, replies: Record<string, object> = {},
   return { session, sent, receive, folder, spawned, spawnedIn, record, host, exit: () => exit() };
 }
 
+test('pet handoffs require successful workers and completion requires a settled final answer', async t => {
+  const { host, receive } = await fakeSession(t);
+  const cues: string[] = [];
+  host.pet = (_session, agent, signal) => {
+    if (signal === 'delegation' || signal === 'handoff' || signal === 'complete') cues.push(`${agent}:${signal}`);
+  };
+  const worker = (id: string, status: string) => receive({ type: 'subagent_lifecycle', payload: { id, agent: 'task', status } });
+  await worker('A', 'started');
+  await worker('B', 'started');
+  await worker('B', 'failed');
+  await worker('A', 'completed');
+  await worker('A', 'completed');
+  await receive({ type: 'message_end', message: { role: 'assistant', content: 'Tests passed', stopReason: 'stop' } });
+  assert.deepEqual(cues, ['A:delegation', 'B:delegation', 'A:handoff']);
+  await receive({ type: 'session_settled' });
+  await receive({ type: 'session_settled' });
+  assert.deepEqual(cues, ['A:delegation', 'B:delegation', 'A:handoff', 'main:complete']);
+});
+
+test('a failed prompt cannot produce a pet completion even with a preceding answer', async t => {
+  const { host, receive } = await fakeSession(t);
+  const cues: string[] = [];
+  host.pet = (_session, _agent, signal) => {
+    if (signal === 'complete') cues.push(signal);
+  };
+  await receive({ type: 'message_end', message: { role: 'assistant', content: 'Done', stopReason: 'stop' } });
+  await receive({ type: 'prompt_result', status: 'error', error: { message: 'Stopped' } });
+  await receive({ type: 'session_settled' });
+  assert.deepEqual(cues, []);
+});
+
 const overlayOf = (args: string[]) => JSON.parse(readFileSync(args[args.indexOf('--config') + 1]!, 'utf8'));
 
 test('a session asks omp for five-minute prompt caching', async t => {

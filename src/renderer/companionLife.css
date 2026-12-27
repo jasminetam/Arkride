@@ -1,0 +1,199 @@
+.pet-life {
+  fill: none;
+  stroke: #352833;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.life-give {
+  transform: translate(58px, 131px);
+}
+.life-return {
+  transform: translate(201px, 131px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Translate the drawing, never the grab target or the player's transform tracks. */
+  .stage[data-scene='idle']:has(.pet-life) .pose {
+    translate: var(--life-x, 0px) var(--life-y, 0px);
+    transition: translate 280ms ease-out;
+  }
+  .stage[data-scene='idle']:has(.pet-life) .eyes-open {
+    translate: var(--life-x, 0px) var(--life-y, 0px);
+    transition: translate 135ms ease-out;
+  }
+  .stage:has([data-life='startle']) .pose {
+    animation: life-startle 310ms ease-out both;
+  }
+  .stage:has([data-life='recover']) .pose {
+    animation: life-compose 1150ms ease-in-out;
+  }
+  [data-life='recover'] {
+    animation: life-fade 780ms ease-out both;
+  }
+  .pet-life[data-life]:not([data-life='recover']) {
+    animation: life-arrive 260ms ease-out;
+  }
+  .life-line {
+    transform-origin: 222px 60px;
+    animation: life-tug 2s ease-in-out infinite;
+  }
+  .life-stack {
+    animation: life-stack 900ms 300ms ease-out both;
+  }
+  .life-deal {
+    animation: life-deal 3.8s ease-in-out infinite;
+  }
+  .life-code {
+    stroke-dasharray: 60;
+    animation: life-type 2s ease-out infinite;
+  }
+  .life-boot {
+    transform-origin: 130px 125px;
+    animation: life-boot 850ms 400ms ease-out both;
+  }
+  .life-peek {
+    animation: life-peek 5s ease-in-out both;
+  }
+  .life-give {
+    animation: life-give 3.6s ease-in-out both;
+  }
+  .life-return {
+    animation: life-return 3.6s ease-in-out both;
+  }
+  .life-ghost {
+    animation: life-float 1.6s ease-in-out infinite alternate;
+  }
+  .life-drops {
+    animation: life-drizzle 1.3s ease-in infinite;
+  }
+  .life-flame {
+    transform-origin: 130px 105px;
+    animation: life-flicker 480ms ease-in-out infinite alternate;
+  }
+}
+
+@keyframes life-arrive {
+  from {
+    transform: translateY(5px);
+    opacity: 0;
+  }
+}
+@keyframes life-fade {
+  to {
+    transform: translateY(-7px);
+    opacity: 0;
+  }
+}
+@keyframes life-startle {
+  40% {
+    transform: translateY(-9px) scale(0.94, 1.08) rotate(-6deg);
+  }
+  to {
+    transform: translateY(-4px) rotate(6deg);
+  }
+}
+@keyframes life-compose {
+  from {
+    transform: translateY(-4px) rotate(6deg);
+  }
+  22% {
+    transform: scale(1.04, 0.92) rotate(-5deg);
+  }
+  55% {
+    transform: rotate(2deg);
+  }
+}
+@keyframes life-tug {
+  30% {
+    transform: rotate(-6deg);
+  }
+  65% {
+    transform: rotate(8deg) scaleY(0.76);
+  }
+}
+@keyframes life-stack {
+  from {
+    opacity: 0;
+    transform: translate(-16px, -36px);
+  }
+  70% {
+    transform: translateY(2px);
+  }
+}
+@keyframes life-deal {
+  25%,
+  55% {
+    transform: translate(-37px, -5px) rotate(20deg);
+  }
+}
+@keyframes life-type {
+  from {
+    stroke-dashoffset: 60;
+  }
+  80%,
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes life-boot {
+  from {
+    transform: scale(0.1);
+    opacity: 0;
+  }
+  75% {
+    transform: scale(1.08);
+  }
+}
+@keyframes life-peek {
+  from,
+  to {
+    transform: translateX(-48px);
+    opacity: 0;
+  }
+  25%,
+  80% {
+    transform: translateX(8px);
+    opacity: 1;
+  }
+}
+@keyframes life-give {
+  35% {
+    transform: translate(95px, 122px);
+  }
+  62% {
+    transform: translate(158px, 122px);
+  }
+  to {
+    transform: translate(201px, 131px);
+  }
+}
+@keyframes life-return {
+  35% {
+    transform: translate(163px, 138px);
+  }
+  62% {
+    transform: translate(102px, 138px);
+  }
+  to {
+    transform: translate(58px, 131px);
+  }
+}
+@keyframes life-float {
+  to {
+    transform: translateY(-9px);
+  }
+}
+@keyframes life-drizzle {
+  to {
+    transform: translate(-8px, 26px);
+    opacity: 0;
+  }
+}
+@keyframes life-flicker {
+  to {
+    transform: rotate(15deg) scaleY(0.8);
+  }
+}

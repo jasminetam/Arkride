@@ -35,7 +35,7 @@ Open [Missions](docs/guide.md#missions) in the title bar to search transcripts a
 - **Any model, per role.** Mix providers and thinking levels.
 - **Usage aware.** Preferred accounts, fallback models and automatic resume.
 - **Your browser.** A Chrome and Edge side panel that can work with your tabs.
-- **Desktop companion.** Drag the pet to move it, or click it to open Arkride. Click its status to see progress and workers across sessions. Select a session to read verification requests, to-dos, suggestions and the latest progress report. Choose **Open in Arkride** to respond there, or **Collapse** to return to the pet.
+- **[Desktop companion](docs/guide.md#desktop-companion).** Watch a tiny crew assemble work, wave for input and celebrate together. Click the pet to open Arkride, double-click to start a draft or drop a file on it. Progress cards let you check sessions, save to-dos and answer questions. Right-click to name the crew, choose gear, browse the scrapbook, perch on Arkride or tuck the pet away in focus or pocket mode.
 
 ## Quick start
 

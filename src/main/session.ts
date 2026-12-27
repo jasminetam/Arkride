@@ -26,6 +26,7 @@ import type {
   UiRequest,
 } from '../shared/types.ts';
 import { ORCHESTRATOR_SHAKE_AT, WORKER_SHAKE_AT, workerCap } from '../shared/limits.ts';
+import type { PetSignal } from './petEvents.ts';
 import { parseSuggestions, parseSummary, parseTitle } from '../shared/suggestions.ts';
 import { firstReset, workerChoices } from '../shared/workerChoices.ts';
 import { workerCheckArgs } from './workerCheck.ts';
@@ -101,6 +102,7 @@ export interface SessionHost {
   /** The accounts' usage, read anew. */
   quota(): Promise<Quota>;
   push(id: string, state: SessionState, agents: Record<string, AgentPatch>): void;
+  pet?(session: Session, agent: string, signal: PetSignal): void;
   /** Acts on the tabs of the user's browser. */
   browserTool?(args: BrowserToolArgs, signal: AbortSignal): Promise<BrowserToolContent[]>;
   /** The record or status changed: save it and refresh the session list. */
@@ -470,6 +472,12 @@ export class Session {
     }
     agent.meta = next;
     agent.metaChanged = true;
+    if (next.rateLimited && !before.rateLimited) this.#host.pet?.(this, next.id, 'limit');
+    if (next.id !== 'main' && isActive(next.status) && !isActive(before.status)) this.#host.pet?.(this, next.id, 'delegation');
+    if (isActive(before.status) && !isActive(next.status)) {
+      this.#host.pet?.(this, next.id, 'stop');
+      if (next.id !== 'main' && next.status === 'completed') this.#host.pet?.(this, next.id, 'handoff');
+    }
     // New work brings a merged session back among the others.
     if (isActive(next.status) && !isActive(before.status)) this.#unfinalize();
     // A removed worker that starts again comes back.
@@ -1402,7 +1410,8 @@ export class Session {
     // Before the status change, which already publishes. A message after the last reply leaves it without ideas.
     const last = this.#main.transcript.items.findLast(item => item.kind === 'user' || (item.kind === 'text' && item.text.trim() !== ''));
     const reply = last?.kind === 'text' ? last.text : '';
-    if (this.#finishedReply && this.status !== 'failed') finishWork(this.record, this.#main.transcript.items, reply);
+    const answered = this.#finishedReply;
+    if (answered && this.status !== 'failed') finishWork(this.record, this.#main.transcript.items, reply);
     else finishWork(this.record, this.#main.transcript.items);
     this.#finishedReply = false;
     const ideas = parseSuggestions(reply);
@@ -1415,6 +1424,7 @@ export class Session {
     // Going idle resets the stop flag. A stopped or exhausted run did not complete.
     const { startedAt, rateLimited } = this.#main.meta;
     const completed = isActive(this.status) && !this.#reportsHalted && !this.#stopping && !rateLimited;
+    if (completed && answered) this.#host.pet?.(this, 'main', 'complete');
     if (isActive(this.status)) this.#update(this.#main, { status: 'idle' });
     this.record.updatedAt = Date.now();
     const { reports } = this.record;
@@ -1499,9 +1509,21 @@ export class Session {
     if (this.#main.meta.resumeAt) this.#update(this.#main, { resumeAt: undefined });
   }
 
+  #petEvent(id: string, event: AgentEvent) {
+    if (event.type === 'tool_execution_start' || event.type === 'tool_execution_end' || event.type === 'auto_compaction_end' || event.type === 'manual_compaction_end') {
+      this.#host.pet?.(this, id, event);
+    } else if (
+      (event.type === 'message_end' && event.message.role === 'assistant' && (event.message.stopReason === 'stop' || event.message.stopReason === 'toolUse')) ||
+      (event.type === 'auto_retry_end' && event.success)
+    ) {
+      this.#host.pet?.(this, id, 'answered');
+    }
+  }
+
   #mainEvent(event: AgentEvent) {
     const main = this.#main;
     main.transcript.apply(event);
+    this.#petEvent('main', event);
     if (event.type === 'message_end') this.#finishedReply = event.message.role === 'assistant' && event.message.stopReason === 'stop';
     this.#schedule();
     this.#todoProgress(main, event);
@@ -1647,6 +1669,7 @@ export class Session {
 
   #workerEvent(agent: Agent, event: AgentEvent) {
     agent.transcript.apply(event);
+    this.#petEvent(agent.meta.id, event);
     this.#schedule();
     this.#todoProgress(agent, event);
     const activity = activityOf(event);

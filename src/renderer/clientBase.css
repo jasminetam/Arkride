@@ -1,0 +1,127 @@
+:root {
+  color-scheme: dark;
+  --bg: #080808;
+  --panel: #111010;
+  --raised: #27190f;
+  --line: #322a24;
+  --fg: #f3efeb;
+  --muted: #a89f97;
+  --accent: #ff7a1a;
+  --on-accent: #0a0705;
+  /* Yellow and pink-red, so neither reads as the orange accent. */
+  --ok: #69bd8b;
+  --warn: #f7d84a;
+  --bad: #ff6078;
+  /* omp's colorful Markdown. */
+  --md-magenta: #cf6fe8;
+  --md-yellow: #f2bf45;
+  --md-blue: #3db8ff;
+  --md-green: #00f58a;
+  --table-line: #b9b2ab;
+  /* Latin faces come first, so Chinese alone falls through to PingFang, or to Noto where there is none. */
+  --cjk: 'PingFang HK', 'PingFang TC', 'PingFang SC', 'Noto Sans HK', 'Noto Sans TC', 'Microsoft JhengHei UI', 'Microsoft YaHei UI';
+  --sans: -apple-system, 'SF Pro Text', 'Segoe UI Variable Text', 'Segoe UI', var(--cjk), system-ui, sans-serif;
+  --display: -apple-system, 'SF Pro Display', 'Segoe UI Variable Display', 'Segoe UI', var(--cjk), system-ui, sans-serif;
+  --mono: 'Cascadia Code', 'Cascadia Mono', Consolas, Menlo, var(--cjk), monospace;
+  font: 13.5px/1.55 var(--sans);
+  /* Quick off the mark, soft landing. */
+  --settle: cubic-bezier(.2, 0, 0, 1);
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--fg); overflow: hidden; }
+h1, h2, h3, h4, p { margin: 0; }
+::selection { background: var(--accent); color: var(--on-accent); }
+
+button, input, select, textarea { font: inherit; color: inherit; }
+button {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 12px; border: 1px solid color-mix(in oklab, var(--accent) 50%, var(--bg)); border-radius: 6px;
+  background: var(--bg); color: var(--accent); cursor: default; white-space: nowrap;
+  transition: color .12s, background-color .12s, border-color .12s, opacity .12s, text-decoration-color .12s, box-shadow .25s ease-out;
+}
+/* A press fills in from the edges. The button keeps its size: a shrunken one misses clicks at its edge and moves the popover anchored to it. */
+button:active:not(:disabled) { box-shadow: inset 0 0 0 40px color-mix(in oklab, currentColor 16%, transparent); transition-duration: .08s; }
+button:hover:not(:disabled) { background: var(--raised); }
+button:disabled { opacity: .45; }
+button.primary { background: var(--accent); border-color: transparent; color: var(--on-accent); font-weight: 600; }
+button.primary:hover:not(:disabled) { background: color-mix(in oklab, var(--accent), var(--fg) 14%); }
+button.link { padding: 0; border: 0; background: none; color: var(--accent); text-decoration: underline transparent; }
+button.link:hover:not(:disabled) { text-decoration-color: currentColor; background: none; }
+button.link:active:not(:disabled) { box-shadow: none; opacity: .7; }
+.icon-button { width: 28px; height: 28px; padding: 0; justify-content: center; flex: none; border-color: transparent; background: none; }
+/* Rows and disclosures are text first; only real actions are orange. */
+.project-name, .session-row > button:first-child, .worker-row > button:first-child, .thinking > button, .tool-head, .worker-chip, .picker, .model { color: inherit; }
+input:not([type=checkbox], [type=radio]), select, textarea {
+  padding: 6px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg);
+}
+::placeholder { color: var(--muted); opacity: 1; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+input[type=checkbox], input[type=radio] { accent-color: var(--accent); }
+
+.faint { color: var(--muted); }
+.error-text { color: var(--bad); }
+.ok-text { color: var(--ok); }
+.warn-text { color: var(--warn); }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.spacer { flex: 1; }
+.row { display: flex; align-items: center; gap: 8px; }
+.icon { flex: none; transition: transform .2s var(--settle), translate .2s var(--settle), rotate .2s var(--settle), scale .2s var(--settle); }
+/* Only `translate`, `rotate` and `scale` here: `transform` is what turns an open disclosure's chevron. */
+@media (prefers-reduced-motion: no-preference) {
+  button:hover:not(:disabled) .icon { scale: 1.12; }
+  button:hover:not(:disabled) :is([data-icon=plus], [data-icon=close]) { rotate: 90deg; }
+  button:hover:not(:disabled) :is([data-icon=refresh], [data-icon=settings]) { rotate: 180deg; }
+  button:hover:not(:disabled) :is([data-icon=edit], [data-icon=attach], [data-icon=pin]) { rotate: -12deg; }
+  button:hover:not(:disabled) [data-icon=undo] { rotate: -30deg; }
+  button:hover:not(:disabled) [data-icon=send] { translate: 0 -2px; }
+  button:hover:not(:disabled) [data-icon=back] { translate: -2px; }
+  button:hover:not(:disabled) [data-icon=external] { translate: 1px -1px; }
+  button:active:not(:disabled) .icon { scale: .86; transition-duration: .08s; }
+  button[aria-busy=true] [data-icon=refresh] { animation: turn .9s linear infinite; }
+  /* Buttons that come and go: a row's actions, and what a working agent adds beside Send. */
+  @starting-style {
+    .quiet, .composer-actions .icon-button:not(.primary) { opacity: 0; }
+    :is(.quiet, .composer-actions .icon-button:not(.primary)) .icon { scale: .6; }
+  }
+}
+@keyframes turn { to { transform: rotate(1turn); } }
+
+.status { width: 14px; flex: none; text-align: center; font: 600 12px/1 var(--mono); color: var(--muted); }
+.status::before { content: '○'; }
+.status[data-status=running] { color: var(--accent); }
+.status[data-status=running]::before { content: '⠋'; animation: spin .8s step-end infinite; }
+.status[data-status=waiting]::before { content: '⏳'; }
+.status[data-status=completed] { color: var(--ok); }
+.status[data-status=completed]::before { content: '✓'; }
+.status[data-status=failed] { color: var(--bad); }
+.status[data-status=failed]::before { content: '✘'; }
+.status[data-status=aborted]::before { content: '■'; }
+.status[data-status=needs] { color: var(--warn); }
+.status[data-status=needs]::before { content: '!'; }
+.status.unread-dot::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+@keyframes spin {
+  0% { content: '⠋'; } 10% { content: '⠙'; } 20% { content: '⠹'; } 30% { content: '⠸'; } 40% { content: '⠼'; }
+  50% { content: '⠴'; } 60% { content: '⠦'; } 70% { content: '⠧'; } 80% { content: '⠇'; } 90% { content: '⠏'; }
+}
+
+.popover {
+  position-area: top span-right; position-try-fallbacks: flip-block, flip-inline; inset: auto; margin: 6px 0;
+  width: 320px; padding: 8px; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / .6);
+  transition: opacity .14s ease-out, translate .14s ease-out, scale .14s ease-out;
+}
+@starting-style {
+  .popover:popover-open { opacity: 0; translate: 0 -4px; scale: .98; }
+}
+
+/* Menus of actions */
+.popover.menu { width: 240px; max-height: min(480px, 100vh - 16px); padding: 4px; overflow-y: auto; }
+.menu button { display: flex; width: 100%; gap: 8px; padding: 6px 8px; border: 0; background: none; color: inherit; text-align: left; }
+.menu button > .faint { margin-left: auto; font-size: 12px; }
+.menu [aria-checked=true] > .icon:last-child { margin-left: auto; color: var(--accent); }
+.menu hr { margin: 4px 0; border: 0; border-top: 1px solid var(--line); }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 6px; background: var(--line) content-box; }
