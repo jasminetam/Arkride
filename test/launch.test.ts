@@ -1,8 +1,9 @@
-/** Stopping while omp is still starting, and an omp whose output outlives it. */
+/** Launching, resuming and stopping omp. */
 import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +13,7 @@ import { type TestContext, test } from 'node:test';
 import { setImmediate as settled } from 'node:timers/promises';
 import { OmpClient } from '../src/main/omp.ts';
 import { Session, type SessionHost, startedWork } from '../src/main/session.ts';
+import { suggestionsPrompt } from '../src/shared/suggestions.ts';
 
 /** A child process as Node runs one: `close` follows the exit once both outputs have closed. */
 function fakeChild() {
@@ -57,22 +59,40 @@ function mockSpawn(t: TestContext, spawn: (command: string, args: string[]) => u
 interface Omp {
   child: { closed: boolean; stdout: PassThrough };
   sent: string[];
+  args: string[];
+  state: { model: { provider: string; id: string }; thinkingLevel: string };
 }
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, settings: Partial<SessionHost['settings']> = {}) {
   const omps: Omp[] = [];
+  const prompts: object[] = [];
   /** Run when omp is asked for this command, before it answers. */
   const on: Record<string, (() => void) | undefined> = {};
-  mockSpawn(t, () => {
+  mockSpawn(t, (_, args) => {
     const { child, exit } = fakeChild();
-    const omp = { child, sent: [] as string[] };
+    const state = { model: { provider: 'anthropic', id: 'sonnet' }, thinkingLevel: 'low' };
+    const omp = { child, args, state, sent: [] as string[] };
     omps.push(omp);
     const emit = (frame: object) => child.stdout.write(`${JSON.stringify(frame)}\n`);
     createInterface(child.stdin).on('line', line => {
       const command = JSON.parse(line);
       omp.sent.push(command.type);
       on[command.type]?.();
-      if (!child.stdin.writableEnded) emit({ type: 'response', id: command.id, success: true, data: {} });
+      if (command.type === 'set_model') state.model = { provider: command.provider, id: command.modelId };
+      if (command.type === 'set_thinking_level') state.thinkingLevel = command.level;
+      if (command.type === 'prompt') {
+        const overlay = JSON.parse(readFileSync(args[args.indexOf('--config') + 1]!, 'utf8'));
+        prompts.push({
+          message: command.message,
+          model: `${state.model.provider}/${state.model.id}`,
+          thinking: state.thinkingLevel,
+          worker: overlay.task.agentModelOverrides.task,
+          reviewer: overlay.task.agentModelOverrides.reviewer,
+          policies: overlay.auth?.accountPolicies,
+          fallback: overlay.retry?.fallbackChains['openai-codex/*'],
+        });
+      }
+      if (!child.stdin.writableEnded) emit({ type: 'response', id: command.id, success: true, data: command.type === 'get_state' ? state : {} });
     });
     child.stdin.on('finish', () => {
       child.stdout.end();
@@ -88,8 +108,8 @@ async function setup(t: TestContext) {
   const folder = await mkdtemp(join(tmpdir(), 'arkride-'));
   const host: SessionHost = {
     folder,
-    omp: 'omp',
-    settings: { maxWorkers: 2, webui: { model: 'm' } } as SessionHost['settings'],
+    omp: process.execPath,
+    settings: { maxWorkers: 2, webui: { model: 'm' }, ...settings } as SessionHost['settings'],
     webui: null,
     quota: async () => ({ accounts: [] }),
     browserTool: async () => [],
@@ -109,8 +129,159 @@ async function setup(t: TestContext) {
     await rm(folder, { recursive: true, force: true, maxRetries: 10 });
   });
   const errors = async () => (await session.snapshot()).agents[0]!.items.filter(item => item.kind === 'notice' && item.level === 'error');
-  return { session, omps, on, errors };
+  const finish = async () => {
+    const ended = session.waitForEnd();
+    omps.at(-1)!.child.stdout.write('{"type":"session_settled"}\n');
+    await ended;
+  };
+  return { session, host, omps, on, errors, prompts, finish };
 }
+
+const astra = { model: 'openai-codex/gpt-6.3-astra', thinking: 'high' };
+const worker = { ...astra, thinking: 'medium' };
+const selected = { ...astra, worker: `${worker.model}:medium`, reviewer: `${astra.model}:high`, policies: undefined, fallback: undefined };
+
+test('plain prompts and Send all honor the selected planner and worker despite resumed or silently changed omp state', async t => {
+  const { session, host, omps, prompts, finish } = await setup(t);
+  const file = join(host.folder, 'saved.jsonl');
+  await writeFile(file, '');
+  session.record.sessionFile = file;
+  await session.assign(astra, [worker]);
+  await session.prompt('Review it');
+  const omp = omps[0]!;
+  assert.equal(omp.args[omp.args.indexOf('--resume') + 1], file);
+  assert.deepEqual(prompts, [{ message: 'Review it', ...selected }]);
+  await finish();
+
+  omp.state.model = { provider: 'anthropic', id: 'sonnet' };
+  omp.state.thinkingLevel = 'low';
+  await session.prompt(suggestionsPrompt(['Fix it', 'Test it']));
+  assert.deepEqual(prompts.at(-1), { message: '1. Fix it\n2. Test it', ...selected });
+  await finish();
+
+  const next = { model: 'openai-codex/other', thinking: 'low' };
+  await session.assign(next, [astra]);
+  await session.prompt('Again');
+  assert.deepEqual(prompts.at(-1), { ...selected, message: 'Again', ...next, worker: `${astra.model}:high`, reviewer: `${next.model}:low` });
+  assert.equal(omps.length, 1);
+});
+
+test('an active steer keeps the running model, and an idle prompt fixes only what drifted', async t => {
+  const { session, omps, prompts, finish } = await setup(t);
+  await session.assign(astra, [worker]);
+  await session.prompt('Start');
+  const omp = omps[0]!;
+  omp.state.thinkingLevel = 'low';
+  await session.prompt('Steer');
+  assert.deepEqual(prompts.at(-1), { ...selected, message: 'Steer', thinking: 'low' });
+  await finish();
+  const before = omp.sent.length;
+  await session.prompt('Repair thinking');
+  assert.deepEqual(prompts.at(-1), { ...selected, message: 'Repair thinking' });
+  await finish();
+  await session.prompt('Already correct');
+  assert.deepEqual(
+    omp.sent.slice(before).filter(type => type === 'set_model' || type === 'set_thinking_level'),
+    ['set_thinking_level'],
+  );
+});
+
+test('session accounts and fallbacks survive assignment and fork without following or mutating Settings', async t => {
+  const { session, host, prompts, finish } = await setup(t, {
+    defaults: { planner: { ...astra, thinking: 'medium' }, workers: [astra], approval: 'yolo' },
+    preferredAccounts: { 'openai-codex': { accountId: 'global' } },
+    fallbackModels: [{ model: 'anthropic/sonnet', thinking: 'low' }],
+  });
+  // Node answers omp's config and account queries in the temporary project; RPC uses the fake child.
+  await writeFile(join(host.folder, 'config'), 'console.log("{}")');
+  await writeFile(join(host.folder, 'usage'), 'console.log(\'{"accounts":[]}\')');
+  const file = join(host.folder, 'saved.jsonl');
+  await writeFile(file, '');
+  session.record.sessionFile = file;
+  const settings = structuredClone(host.settings);
+  await session.assign(astra, [worker]);
+  await session.prompt('Legacy');
+  assert.deepEqual(prompts.at(-1), {
+    ...selected,
+    message: 'Legacy',
+    policies: [{ provider: 'openai-codex', account: { accountId: 'global' }, priority: 1 }],
+    fallback: ['anthropic/sonnet:low'],
+  });
+  await finish();
+  const routing = {
+    preferredAccounts: { 'openai-codex': { accountId: 'local' } },
+    disabledAccounts: {},
+    fallbackModels: [{ model: 'other/model', thinking: 'high' }],
+  };
+  await session.assign(astra, [worker], false, routing);
+  await session.assign(astra, [worker]);
+  await session.prompt('Local');
+  assert.deepEqual(prompts.at(-1), {
+    ...selected,
+    message: 'Local',
+    policies: [{ provider: 'openai-codex', account: { accountId: 'local' }, priority: 1 }],
+    fallback: ['other/model:high'],
+  });
+  await finish();
+  assert.deepEqual((await session.fork()).routing, routing);
+  await session.assign(astra, [worker], false, { preferredAccounts: {}, disabledAccounts: {}, fallbackModels: [] });
+  await session.prompt('None');
+  assert.deepEqual(prompts.at(-1), { ...selected, message: 'None' });
+  assert.deepEqual(host.settings, settings);
+});
+
+test('the session alone restricts the orchestrator, advisor and workers until its accounts are re-enabled', async t => {
+  const provider = 'openai-codex';
+  const { session, host, omps, finish } = await setup(t, { disabledAccounts: { [provider]: ['account:b'] } });
+  const accounts = ['account:a', 'account:b'].map(identityKey => ({ provider, identityKey }));
+  await writeFile(join(host.folder, 'usage'), `console.log(JSON.stringify(${JSON.stringify({ accounts })}))`);
+  const routing = { preferredAccounts: {}, disabledAccounts: { [provider]: ['account:a'] }, fallbackModels: [] };
+  await session.assign(astra, [worker], false, routing);
+  await session.prompt('Restricted');
+  const { args } = omps[0]!;
+  const overlayFile = args[args.indexOf('--config') + 1]!;
+  assert.deepEqual(JSON.parse(readFileSync(overlayFile, 'utf8')).task.agentAccountPools.task, { [provider]: ['account:b'] });
+
+  // omp loads this extension from a file generated only at launch.
+  const file = args.find((arg, index) => args[index - 1] === '-e' && arg.endsWith('.accounts.ts'));
+  assert.ok(file);
+  const extension = readFileSync(file, 'utf8');
+  const { default: install } = await import(`data:text/javascript,${encodeURIComponent(extension)}`);
+  const calls: unknown[][] = [];
+  const restrict = (...args: unknown[]) => calls.push(args);
+  install({
+    on(event: string, handler: (event: object, context: object) => void) {
+      if (event === 'session_start') handler({}, { sessionManager: { getSessionId: () => 's' }, modelRegistry: { authStorage: { sessions: { restrict } } } });
+    },
+  });
+  assert.deepEqual(calls, [
+    [provider, 's', ['account:b']],
+    [provider, 's-advisor', ['account:b']],
+  ]);
+  await finish();
+
+  await session.assign(astra, [worker], false, { ...routing, disabledAccounts: {} });
+  await session.prompt('Unrestricted');
+  assert.equal(omps.at(-1)!.args.includes(file), false);
+  assert.equal(JSON.parse(readFileSync(overlayFile, 'utf8')).task.agentAccountPools, undefined);
+  assert.deepEqual(host.settings.disabledAccounts, { [provider]: ['account:b'] });
+});
+
+test('a policy change during startup replaces the launch before its first prompt', async t => {
+  const { session, host, omps, on, prompts } = await setup(t);
+  await writeFile(join(host.folder, 'config'), 'console.log("{}")');
+  await session.assign(astra, [worker], false, { preferredAccounts: { 'openai-codex': { accountId: 'local' } }, disabledAccounts: {}, fallbackModels: [] });
+  let changed: Promise<unknown> | undefined;
+  on.set_host_tools = () => {
+    on.set_host_tools = undefined;
+    changed = session.assign(astra, [worker], false, { preferredAccounts: {}, disabledAccounts: {}, fallbackModels: [] });
+  };
+  await session.prompt('Go');
+  await changed;
+  assert.equal(omps.length, 2);
+  assertOnlyLastRuns(omps);
+  assert.deepEqual(prompts, [{ ...selected, message: 'Go' }]);
+});
 
 /** Every omp has exited but the last, which got the only prompt. */
 function assertOnlyLastRuns(omps: Omp[]) {

@@ -1,5 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { MAX_WORKERS } from '../shared/limits.ts';
+import { SANDBOX_TOOL, SANDBOX_TOOLS } from './networkSandbox.ts';
 import { RELAY_PREFIX, TEST_COST, TOOL_USE } from './prompt.ts';
 
 /**
@@ -9,7 +10,39 @@ import { RELAY_PREFIX, TEST_COST, TOOL_USE } from './prompt.ts';
  * orchestrator's model. A follow-up to an existing worker is no spawn, so it costs nothing.
  * With each message of the user it tells the orchestrator which workers are idle, from the `roster` file Arkride keeps.
  */
-const extension = (pool: string[], roster: string | null, browser: boolean) => String.raw`import { readFileSync } from 'node:fs';
+const extension = (pool: string[], roster: string | null, browser: boolean, sandbox: boolean) => String.raw`import { lstatSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const allowed = ${sandbox ? JSON.stringify([...SANDBOX_TOOLS, SANDBOX_TOOL.name, 'browser_tab']) : 'null'};
+// Keep writes away from launch configuration and links to files outside the project.
+function projectFile(path, cwd) {
+  if (!cwd || typeof path !== 'string' || !path || /^[~[\\/]/.test(path) || /[":]/.test(path)) return false;
+  for (const part of path.split(/[\\/]/)) {
+    if (/^(?:\.\.|\.git|\.omp)[ .]*$/i.test(part)) return false;
+    cwd = join(cwd, part);
+    if (lstatSync(cwd, { throwIfNoEntry: false })?.isSymbolicLink()) return false;
+  }
+  return true;
+}
+function outsideSandbox(name, agent, input, cwd) {
+  if (!allowed) return false;
+  if (!allowed.includes(name) || (name === '${SANDBOX_TOOL.name}' && agent.kind !== 'main')) return true;
+  if (!input || !['read', 'write', 'grep', 'glob', 'edit'].includes(name)) return false;
+  if (name === 'write') return !/^agent:\/\/[\w.-]+$/.test(input.path) && !projectFile(input.path, cwd);
+  if (name === 'edit') {
+    const patch = typeof input === 'string' ? input : input.input;
+    if (typeof patch !== 'string') return true;
+    let found = false;
+    for (const [, path] of patch.matchAll(/^(?:@@:open|\*\*\* Update File:)\s+(.+)$/gm)) {
+      if (!projectFile(path.trim(), cwd)) return true;
+      found = true;
+    }
+    return !found;
+  }
+  // File tools can also address remote resources and network shares.
+  const path = input.path;
+  return typeof path === 'string' && /(?:^|[;\s])!?(?:[\\/]{2}|(?!(?:agent|history|help|skill|local|omp|session|git):\/\/)[\w+-]+:\/\/)/i.test(path);
+}
 
 const POOL = ${JSON.stringify(pool)};
 const ROSTER = ${JSON.stringify(roster)};
@@ -57,7 +90,7 @@ function webAccess(name, input, agent) {
   if (webTool(name, agent)) return true;
   if (['read', 'grep', 'glob'].includes(name)) return webPath.test(input.path) || (/^mcp:\/\//i.test(input.path) && remote.test(input.path));
   if (/^mcp[_-]/i.test(name)) return remoteArgument(input);
-  const code = name === 'bash' ? input.command : name === 'eval' ? input.code : '';
+  const code = name === 'bash' || name === '${SANDBOX_TOOL.name}' ? input.command : name === 'eval' ? input.code : '';
   if (!code) return false;
   if (client.test(code) || automation.test(code) || request.test(code) || transport.test(code)) return true;
   if (/\bo2ctl\s+mcp\s+mount\b/i.test(code) && (remote.test(code) || /\b(?:playwright|puppeteer|browser|fetch|firecrawl)\b/i.test(code))) return true;
@@ -100,7 +133,7 @@ export default function (pi) {
     // Keep omp's narrower permissions, host tools and custom agents intact.
     const omit = omittedTools(ctx.agent);
     const active = pi.getActiveTools();
-    const keep = active.filter(name => !omit.includes(name) && !webTool(name, ctx.agent));
+    const keep = active.filter(name => !omit.includes(name) && !outsideSandbox(name, ctx.agent) && !webTool(name, ctx.agent));
     if (keep.length !== active.length) await pi.setActiveTools(keep);
   });
   pi.on('before_agent_start', ({ systemPrompt, prompt, reason }, ctx) => {
@@ -127,6 +160,9 @@ export default function (pi) {
     if (!text.startsWith(${JSON.stringify(RELAY_PREFIX)}) && !text.startsWith('/')) spawned = 0;
   });
   pi.on('tool_call', ({ toolName, input }, ctx) => {
+    if (outsideSandbox(toolName, ctx.agent, input, ctx.cwd)) {
+      return { block: true, reason: 'Network sandbox: use relative project files (no links or configuration directories), or ask the main agent to run sandbox_command.' };
+    }
     if (webAccess(toolName, input, ctx.agent)) {
       return { block: true, reason: 'Only the main agent may access webpages, through Arkride browser_tab. If unavailable, stop and report it.' };
     }
@@ -154,7 +190,7 @@ export default function (pi) {
 `;
 
 /** Solo sessions (null roster) keep the web policy without the orchestrator's tool restrictions. */
-export function workerPoolArgs(file: string, pool: string[], roster: string | null, browser = true) {
-  writeFileSync(file, extension(pool, roster, browser));
+export function workerPoolArgs(file: string, pool: string[], roster: string | null, browser = true, sandbox = false) {
+  writeFileSync(file, extension(pool, roster, browser, sandbox));
   return ['-e', file];
 }

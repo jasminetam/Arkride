@@ -4,7 +4,7 @@ import type { Project, Settings } from '../shared/types.ts';
 import { clampReportMinutes, clampTokenCheck, clampWorkers, DEFAULT_WORKERS, WORKER_TOKEN_CHECK } from '../shared/limits.ts';
 import type { ArchivedProject } from './archive.ts';
 import type { BrowserAccess } from '../shared/browser.ts';
-import { adoptStoreFile, dropWebuiModels, migrateWorkers } from './migrate.ts';
+import { adoptStoreFile, dropWebuiModels, migrateRouting, migrateWorkers } from './migrate.ts';
 import { appendLog, createSecret, loadSaved } from './persist.ts';
 import { finishWork } from './openItems.ts';
 import type { SessionRecord } from './session.ts';
@@ -66,8 +66,13 @@ export class Store {
     this.data.settings.desktopNotifications = this.data.settings.desktopNotifications !== false;
     Reflect.deleteProperty(this.data, 'browserHandover');
     Reflect.deleteProperty(this.data.settings, 'updateExtension');
-    for (const saved of [this.data.settings.defaults, ...this.data.sessions, ...this.data.archived.flatMap(entry => entry.sessions)]) {
+    const { settings, sessions, archived } = this.data;
+    delete settings.defaults.routing;
+    migrateWorkers(settings.defaults);
+    dropWebuiModels(settings.defaults);
+    for (const saved of [...sessions, ...archived.flatMap(entry => entry.sessions)]) {
       migrateWorkers(saved);
+      migrateRouting(saved, settings);
       dropWebuiModels(saved);
     }
   }

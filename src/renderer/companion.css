@@ -313,6 +313,10 @@ body {
   font-size: 12px;
 }
 
+.session-details h3 button {
+  margin-left: auto;
+}
+
 .session-details ul {
   margin: 0;
   padding-left: 16px;

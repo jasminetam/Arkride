@@ -1,14 +1,25 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, watch, writeFileSync } from 'node:fs';
+import { accessSync, constants, existsSync, mkdtempSync, rmSync, statSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import type { TerminalCommand } from '../shared/commands.ts';
 import type { SetupState } from '../shared/types.ts';
 
+/** A directory or non-executable file must not shadow a later executable on PATH. */
+export function isExecutable(path: string) {
+  try {
+    if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return false;
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Whether there is a program to run at `omp`, a path or a name on PATH. */
 function exists(omp: string) {
   if (isAbsolute(omp) || /[\\/]/.test(omp)) return existsSync(omp);
-  return (process.env.PATH ?? '').split(delimiter).some(folder => folder && existsSync(join(folder, omp)));
+  return (process.env.PATH ?? '').split(delimiter).some(folder => folder && isExecutable(join(folder, omp)));
 }
 
 /**

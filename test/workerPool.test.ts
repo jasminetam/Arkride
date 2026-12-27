@@ -45,6 +45,10 @@ test('with several worker models each task runs on the one the orchestrator name
   let firstDeliverySize = 0;
   let taskTools: string[] = [];
   let sonicTools: string[] = [];
+  let sandboxTools: string[] = [];
+  let sandboxWrite = false;
+  let commandSent = false;
+  let commandResult = '';
   /** The system messages of each worker's latest request. */
   const workerSystem: Record<string, string> = {};
   const briefed = new Set<string>();
@@ -74,6 +78,7 @@ test('with several worker models each task runs on the one the orchestrator name
     const systemText = JSON.stringify(messages.filter(({ role }: { role: string }) => role === 'system' || role === 'developer'));
     if (marker === 'JOB-A') taskTools = names();
     if (marker === 'JOB-F') sonicTools = names();
+    if (marker === 'JOB-G') sandboxTools = names();
     if (marker) {
       ran.add(`${marker} ${model} ${reasoning_effort}`);
       workerSystem[marker] = systemText;
@@ -84,6 +89,10 @@ test('with several worker models each task runs on the one the orchestrator name
       if (input.indexOf(brief) !== input.lastIndexOf(brief)) repeatedBrief = true;
     }
     let delta: object = { content: marker ? `FINAL-${marker}` : 'done' };
+    if (marker === 'JOB-G' && !sandboxWrite) {
+      sandboxWrite = true;
+      delta = { tool_calls: [call('write', { path: 'strict.txt', content: 'project contents', i: 'Saving project output' })] };
+    }
     if (marker === 'JOB-A' && !readPrivate) {
       readPrivate = true;
       delta = { tool_calls: [call('read', { path: 'private.txt', i: 'Reading worker input' })] };
@@ -108,6 +117,11 @@ test('with several worker models each task runs on the one the orchestrator name
         const calls = [call('task', { context: 'test', tasks })];
         if (plannerRequests === 1) calls.push(call('wait', { i: 'Waiting for workers' }, 1));
         delta = { tool_calls: calls };
+      } else if (asked.includes('Isolated command')) {
+        if (!commandSent) {
+          commandSent = true;
+          delta = { tool_calls: [call('sandbox_command', { command: 'echo sandbox-rpc-ok', i: 'Checking isolated command' })] };
+        } else commandResult = JSON.stringify(messages.filter((message: { role: string }) => message.role === 'tool'));
       } else if (!triedHistory && input.includes('FINAL-JOB-A')) {
         triedHistory = true;
         delta = { tool_calls: [call('read', { path: 'history://A?detail=full', i: 'Reading worker history' })] };
@@ -158,9 +172,13 @@ test('with several worker models each task runs on the one the orchestrator name
     { model: 'mock/alpha', thinking: 'low' },
     { model: 'mock/beta:8b', thinking: 'high' },
   ];
-  const session = new Session({ id: 's', projectId: 'p', title: '', updatedAt: 0, planner, workers, approval: 'yolo', assistants: [] }, folder, host);
+  const sandbox = process.env.ARKRIDE_NETWORK_SANDBOX;
+  delete process.env.ARKRIDE_NETWORK_SANDBOX;
+  let session = new Session({ id: 's', projectId: 'p', title: '', updatedAt: 0, planner, workers, approval: 'yolo', assistants: [] }, folder, host);
   t.after(async () => {
     await session.stop();
+    if (sandbox === undefined) delete process.env.ARKRIDE_NETWORK_SANDBOX;
+    else process.env.ARKRIDE_NETWORK_SANDBOX = sandbox;
     if (agentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = agentDir;
     server.closeAllConnections();
@@ -247,6 +265,37 @@ test('with several worker models each task runs on the one the orchestrator name
   assert.equal(overlay.images.urls.enabled, false);
   assert.equal(overlay.mcp.namespaceThreshold, 0);
   assert.equal(overlay.mcp.evalNamespaces, false);
+
+  await session.stop();
+  process.env.ARKRIDE_NETWORK_SANDBOX = '1';
+  session = new Session({ id: 'strict', projectId: 'p', title: '', updatedAt: 0, planner, workers, approval: 'yolo', assistants: [] }, folder, host);
+  if (process.platform !== 'win32') {
+    await session.prompt('Isolated command');
+    assert.equal(session.status, 'failed');
+    assert.match(JSON.stringify((await session.snapshot()).agents[0]!.items), /requires Windows/);
+    return;
+  }
+  tasks = [job('G', 'mock/alpha:low')];
+  assert.deepEqual(await run('Isolated command', 0), ['JOB-G alpha low']);
+  assert.match(commandResult, /sandbox-rpc-ok/);
+  assert.ok(offered.includes('browser_tab') && offered.includes('sandbox_command'));
+  assert.ok(sandboxTools.includes('read') && sandboxTools.includes('edit'));
+  assert.equal((await readFile(join(folder, 'strict.txt'), 'utf8')).trim(), 'project contents');
+  for (const name of ['bash', 'eval', 'debug', 'lsp']) assert.ok(!offered.includes(name) && !sandboxTools.includes(name), name);
+  await session.assign(planner, workers, true);
+  offered = [];
+  commandSent = false;
+  commandResult = '';
+  const single = Promise.withResolvers<void>();
+  changed = () => {
+    if (!session.hasWork) single.resolve();
+  };
+  await session.prompt('Isolated command');
+  changed();
+  await single.promise;
+  assert.match(commandResult, /sandbox-rpc-ok/);
+  assert.ok(offered.includes('edit') && offered.includes('sandbox_command') && offered.includes('browser_tab'));
+  for (const name of ['bash', 'eval', 'debug', 'lsp', 'task']) assert.ok(!offered.includes(name), name);
 });
 
 test('a saved worker limit is auto or held to 1 to 5, and auto runs up to 3', () => {

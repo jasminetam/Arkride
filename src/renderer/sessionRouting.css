@@ -1,0 +1,17 @@
+.composer-bar .session-routing {
+  width: min(460px, 100vw - 16px);
+  max-height: min(520px, 100%);
+  position-try-order: most-height;
+  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  overflow-y: auto;
+  padding: 14px;
+  font-size: 13px;
+}
+.composer-bar > button:has(+ .session-routing:popover-open) { color: var(--accent); background: var(--control); }
+.session-routing p { margin: 4px 0; }
+.session-routing fieldset { min-width: 0; border: 0; padding: 0; margin: 12px 0 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.session-routing legend { width: 100%; padding: 6px 0; border-top: 1px solid var(--line); font-weight: 600; }
+.session-routing .account-entry { flex: 1 0 100%; min-width: 0; overflow-wrap: anywhere; }
+.session-routing fieldset > :is(label:not(.check), div) { display: grid; gap: 4px; min-width: 0; flex: 1 1 132px; color: var(--muted); }
+.session-routing fieldset > label:last-child { flex: 0 1 100px; }
+.composer-bar .session-routing :is(select, .picker-field) { color: var(--fg); width: 100%; min-width: 0; height: 32px; background: var(--bg); border-color: var(--line); text-overflow: ellipsis; }

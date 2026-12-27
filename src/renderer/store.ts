@@ -50,7 +50,7 @@ interface State {
   drafts: string[];
   /** Sessions that finished while the user was not looking; kept in localStorage. */
   unread: string[];
-  /** Projects whose sessions the sidebar keeps out of sight; kept in localStorage. */
+  /** Folded projects and session groups in the sidebar; kept in localStorage. */
   folded: string[];
   /** The desktop opts in to following the selected browser's current tab. */
   followTab: boolean;
@@ -289,6 +289,12 @@ export function toggleSidebar() {
 /** `id`: a project, or a session with others grouped under it. */
 export function toggleFold(id: string) {
   setFolded(state.folded.includes(id) ? state.folded.filter(entry => entry !== id) : [...state.folded, id]);
+}
+
+export function collapseProjects(projectIds: Iterable<string>) {
+  const folded = new Set(state.folded);
+  for (const id of projectIds) folded.add(id);
+  setFolded([...folded]);
 }
 
 function unfold(id: string | null) {

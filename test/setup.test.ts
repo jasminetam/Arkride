@@ -46,7 +46,7 @@ test('macOS looks for omp in PI_INSTALL_DIR, on PATH, then where bun and the ins
   const find = () => findOmp('', 'darwin', env, home);
   const install = async (...parts: string[]) => {
     await mkdir(join(home, ...parts), { recursive: true });
-    await writeFile(join(home, ...parts, 'omp'), '');
+    await writeFile(join(home, ...parts, 'omp'), '', { mode: 0o755 });
     return join(home, ...parts, 'omp');
   };
 
@@ -60,6 +60,26 @@ test('macOS looks for omp in PI_INSTALL_DIR, on PATH, then where bun and the ins
   await expect('path');
   await expect('chosen');
   assert.equal(findOmp('/set/omp', 'darwin', env, home), '/set/omp');
+});
+
+test('macOS skips unusable omp entries before a working install', async t => {
+  const home = await folder(t);
+  const path = join(home, 'path');
+  await mkdir(join(path, 'omp'), { recursive: true });
+  environment(t, { PATH: path });
+  const models = () => assert.fail('omp must not be run');
+  assert.equal(await setupState('omp', models), 'install');
+  const bin = join(home, '.local', 'bin');
+  await mkdir(bin, { recursive: true });
+  const installed = join(bin, 'omp');
+  await writeFile(installed, '', { mode: 0o755 });
+  assert.equal(findOmp('', 'darwin', process.env, home), installed);
+  if (process.platform !== 'win32') {
+    await rm(join(path, 'omp'), { recursive: true });
+    await writeFile(join(path, 'omp'), '', { mode: 0o644 });
+    assert.equal(findOmp('', 'darwin', process.env, home), installed);
+    assert.equal(await setupState('omp', models), 'install');
+  }
 });
 
 test('a macOS app gets the login shell PATH first, then the usual folders, each once', () => {

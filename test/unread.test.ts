@@ -26,7 +26,7 @@ Object.assign(globalThis, {
   },
 });
 // Dynamic: the store reads these globals as it loads.
-const { openSession, start } = await import('../src/renderer/store.ts');
+const { collapseProjects, openSession, start, toggleFold } = await import('../src/renderer/store.ts');
 
 const unread = () => JSON.parse(stored.get('unread')!) as string[];
 const app = (statuses: Record<string, Status>) => push({ type: 'app', app: snapshot(statuses) });
@@ -54,4 +54,13 @@ test('a session finishing out of sight is unread until it is seen', async () => 
 
   app({ a: 'idle', b: 'running' });
   assert.deepEqual(unread(), [], 'at work again');
+});
+
+test('collapsing projects preserves group folds and lets each project reopen independently', () => {
+  toggleFold('group');
+  toggleFold('first');
+  collapseProjects(['first', 'second']);
+  assert.deepEqual(JSON.parse(stored.get('folded')!), ['group', 'first', 'second']);
+  toggleFold('first');
+  assert.deepEqual(JSON.parse(stored.get('folded')!), ['group', 'second']);
 });

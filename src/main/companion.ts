@@ -2,7 +2,17 @@ import { BrowserWindow, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, Mes
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { COMPANION_SIZE, companionAnswer, type CompanionDock, type CompanionRow, type CompanionSession, type CompanionSessionSize, type CompanionState, companionState } from '../shared/companion.ts';
+import {
+  COMPANION_SIZE,
+  companionAnswer,
+  type CompanionDock,
+  type CompanionRow,
+  type CompanionSession,
+  type CompanionSessionSize,
+  type CompanionState,
+  companionState,
+  companionSuggestionsPrompt,
+} from '../shared/companion.ts';
 import { companionBounds, dockedCompanion, movedCompanion, sessionBounds } from './companionBounds.ts';
 import { companionDraft } from './companionDraft.ts';
 import { CompanionRoam } from './companionRoam.ts';
@@ -29,6 +39,7 @@ export interface CompanionHost {
   sessions(): CompanionSession[];
   saveTodo(sessionId: string, text: string): Promise<void> | undefined;
   advise(sessionId: string, requestId: string, value: string): void;
+  prompt(sessionId: string, text: string): Promise<void>;
   /** The user is looking at the main window. */
   focused(): boolean;
   /** Brings Arkride forward, on the session if one is shown. */
@@ -112,6 +123,10 @@ export class Companion {
     this.#handle('companion:advise', (shown, current, requestId, value) => {
       const answer = companionAnswer(shown, current, requestId, value);
       this.#host.advise(shown.id, current.advice!.id, answer);
+    });
+    this.#handle('companion:sendSuggestions', (shown, current, ideas) => {
+      // prompt marks the session running synchronously, so a second invocation sees it busy.
+      return this.#host.prompt(current.id, companionSuggestionsPrompt(shown, current, ideas));
     });
     this.#on('companion:editing', active => {
       if (typeof active !== 'boolean') return;

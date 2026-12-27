@@ -515,7 +515,7 @@ function Sessions({ rows, initialId, collapse }: { rows: CompanionRow[]; initial
             {selected.savedTodos && <Items label="Saved to-dos" items={selected.savedTodos} />}
             <Items label="Verify" items={selected.verify} />
             <Items label="To-dos" items={selected.todos} />
-            <Items label="Suggestions" items={selected.suggestions} />
+            <Items label="Suggestions" items={selected.suggestions} send={selected.canSendSuggestions ? selected : undefined} />
             <Items label="Workers" items={selected.workerDetails} />
             {selected.report && (
               <>
@@ -662,11 +662,44 @@ function Editor({ row, advice, close }: EditorProps) {
   );
 }
 
-function Items({ label, items }: { label: string; items: string[] }) {
+function SuggestionHeading({ row }: { row: CompanionRow }) {
+  const [status, setStatus] = useState<'ready' | 'sending' | 'sent' | 'failed'>('ready');
+  const disabled = status === 'sending' || status === 'sent';
+
+  async function send() {
+    if (disabled) return;
+    setStatus('sending');
+    try {
+      await window.companion!.sendSuggestions(row.id, row.suggestions);
+      setStatus('sent');
+    } catch {
+      setStatus('failed');
+    }
+  }
+
+  return (
+    <>
+      <h3 className="row">
+        Suggestions
+        <button type="button" className="link" disabled={disabled} onClick={send}>
+          <Icon name="send" />
+          {status === 'sending' ? 'Sending…' : status === 'sent' ? 'Sent' : 'Send all'}
+        </button>
+      </h3>
+      {status === 'failed' && (
+        <div className="error-text" role="alert">
+          Could not send. Check the suggestions and retry.
+        </div>
+      )}
+    </>
+  );
+}
+
+function Items({ label, items, send }: { label: string; items: string[]; send?: CompanionRow }) {
   if (!items.length) return null;
   return (
     <>
-      <h3>{label}</h3>
+      {send ? <SuggestionHeading key={JSON.stringify(items)} row={send} /> : <h3>{label}</h3>}
       <ul>
         {items.map((item, index) => (
           <li key={index}>{item}</li>

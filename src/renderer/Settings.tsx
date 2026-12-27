@@ -4,6 +4,7 @@ import { WorkerLimit } from './WorkerLimit.tsx';
 import type { AccountIdentity, ModelChoice, QuotaAccount, WebuiCatalog, WebuiSettings } from '../shared/types.ts';
 import { withModel } from '../shared/webuiModel.ts';
 import { accountHint, identityText, isPreferred, planName, PROVIDERS } from './accounts.ts';
+import { AccountSwitches } from './AccountSwitches.tsx';
 import { BrowserAccess } from './BrowserAccess.tsx';
 import { Icon } from './Icon.tsx';
 import { McpSettings } from './McpSettings.tsx';
@@ -106,9 +107,10 @@ function Accounts({ chosen, onChange, off, onToggle, fallbacks, onFallbacks }: A
   }, []);
   return (
     <>
+      <p className="faint">Defaults for new sessions. To update an existing session, use Apply Settings in its message box.</p>
       <details className="account-help">
         <summary>How account switching works</summary>
-        <p>Changes apply on the next prompt once idle. Automatic lets omp choose. Account limits and model eligibility still apply.</p>
+        <p>Automatic lets omp choose. Account limits and model eligibility still apply.</p>
         <p>
           Switching an account off keeps it signed in to omp. To sign out, run <code>/logout</code> in omp.
         </p>
@@ -133,9 +135,7 @@ function Accounts({ chosen, onChange, off, onToggle, fallbacks, onFallbacks }: A
         const name = PROVIDERS[provider] ?? provider;
         const disabled = off[provider] ?? [];
         const isOff = (account: QuotaAccount) => !!account.key && disabled.includes(account.key);
-        const unlisted = quota ? disabled.filter(key => !siblings.some(account => account.key === key)) : [];
         const enabledCount = siblings.reduce((count, account) => count + Number(!isOff(account)), 0);
-        const allOff = siblings.length > 0 ? !enabledCount : unlisted.length > 0;
         const fallback = fallbacks.find(entry => entry.model.startsWith(`${provider}/`));
         const offered = models?.filter(model => model.provider === provider) ?? [];
         const thinking = offered.find(model => model.id === fallback?.model)?.thinking ?? [];
@@ -150,41 +150,16 @@ function Accounts({ chosen, onChange, off, onToggle, fallbacks, onFallbacks }: A
               )}
             </h3>
             <div className="settings-group">
-              {siblings.map(account => (
-                <label key={account.id} className="check account-entry" data-enabled={!isOff(account)} title={account.identity && identityText(account.identity)}>
-                  <Icon name="account" />
-                  <span className="spacer">
-                    {accountHint(account, siblings)}
-                    {!account.key && <small>omp can’t distinguish this account, so it stays on.</small>}
-                  </span>
-                  {account.plan && <span className="settings-tag">{planName(account.plan)}</span>}
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    className="settings-switch"
-                    checked={!isOff(account)}
-                    disabled={!account.key}
-                    onChange={event => {
-                      const enabled = event.target.checked;
-                      onToggle({ provider, key: account.key!, id: account.id, enabled });
-                      if (!enabled && isPreferred(account, identity)) onChange(provider, null);
-                    }}
-                  />
-                </label>
-              ))}
-              {unlisted.map(key => (
-                <label key={key} className="check account-entry" data-enabled="false">
-                  <Icon name="account" />
-                  <span className="spacer">
-                    {key.split('|')[0]!.replace(/^\w+:/, '')} <small>Not listed by omp</small>
-                  </span>
-                  <input type="checkbox" role="switch" className="settings-switch" checked={false} onChange={() => onToggle({ provider, key, id: key, enabled: true })} />
-                </label>
-              ))}
-              {allOff && (
-                <p className="warn-text" role="status">
-                  All {name} accounts are off. Requests will fail and Arkride won’t switch to {name}.
-                </p>
+              {quota && (
+                <AccountSwitches
+                  name={name}
+                  siblings={siblings}
+                  disabled={disabled}
+                  onToggle={(key, enabled, account) => {
+                    onToggle({ provider, key, id: account?.id ?? key, enabled });
+                    if (!enabled && account && isPreferred(account, identity)) onChange(provider, null);
+                  }}
+                />
               )}
               <div className="account-options">
                 <label>

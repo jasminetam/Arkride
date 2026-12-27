@@ -3,9 +3,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { accessArgs, allowedAccounts, listAccounts, retryOverlay, toggled, withKeys } from '../src/main/accountAccess.ts';
+import { accessArgs, allowedAccounts, listAccounts, retryOverlay, withKeys } from '../src/main/accountAccess.ts';
 import { accountPolicies } from '../src/main/accountPriority.ts';
 import { parseQuota } from '../src/main/omp.ts';
+import { toggled } from '../src/shared/accountAccess.ts';
 import { workerChoices } from '../src/shared/workerChoices.ts';
 
 const folder = mkdtempSync(join(tmpdir(), 'arkride-accounts-'));
