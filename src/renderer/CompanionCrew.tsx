@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Achievements } from './CompanionAchievements.tsx';
+import { CarePanel } from './CompanionCare.tsx';
+import { ShinyArt, ShinyPanel, shinyColors } from './CompanionShiny.tsx';
+import { Village } from './CompanionVillage.tsx';
 import { EvolutionArt, EvolutionPanel } from './CompanionEvolution.tsx';
 import { HabitatEditor } from './CompanionHabitat.tsx';
 import { RewardHistory } from './CompanionRewards.tsx';
@@ -13,6 +16,7 @@ import {
   progressCrew,
   requirement,
   restoreCrew,
+  shinyNames,
   slotOf,
   toggleGear,
   type CrewRecord,
@@ -96,16 +100,16 @@ export function useCrew(state: CompanionState): Crew {
     ...record,
     project: state.project,
     groupUnlocked: record.earned.includes('Captain’s hat'),
-    style: { '--crew-color': colors[record.favourite] } as CSSProperties,
+    style: { '--crew-color': (record.shiny.includes(record.favourite) ? shinyColors : colors)[record.favourite] } as CSSProperties,
     change: patch => set(current => ({ ...current, ...patch })),
     acknowledge: items => set(current => ({ ...current, pending: current.pending.filter(item => !items.includes(item)) })),
     unsaved,
   };
 }
 
-function Portrait({ pet }: { pet: Pet }) {
+function Portrait({ pet, shiny }: { pet: Pet; shiny: boolean }) {
   return (
-    <svg viewBox="0 0 36 34" width="34" height="32" aria-hidden="true" stroke={colors[pet]} strokeWidth="2" strokeLinejoin="round" fill="var(--panel)">
+    <svg viewBox="0 0 36 34" width="32" height="30" aria-hidden="true" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" fill="var(--panel)">
       <path
         d={
           {
@@ -119,20 +123,26 @@ function Portrait({ pet }: { pet: Pet }) {
       />
       <rect x="5" y="9" width="26" height="22" rx={pet === 'blue' ? 5 : 11} />
       <path d="M13 18v4m10-4v4" strokeWidth="3.5" strokeLinecap="round" />
+      {shiny && <path d="M29 1l1.7 4.3L35 7l-4.3 1.7L29 13l-1.7-4.3L23 7l4.3-1.7Z" fill="currentColor" stroke="var(--panel)" strokeWidth="1" />}
     </svg>
   );
 }
 
 const dashboard = [
+  ['Care', 'M8 14 2 8C-2 2 5 0 8 5c3-5 10-3 6 3z'],
+  ['Village', 'M1 14h14M2 14V8l3-3 3 3v6m0-7V4l3-3 3 3v10M5 11v3m6-6v1'],
   ['Home', 'M1 8l7-6 7 6M3 7v7h10V7M7 14V9h2v5'],
   ['Evolutions', 'M6 3l1.5 4L12 9l-4.5 1.5L6 15l-1.5-4.5L1 9l3.5-2zM13 1v4m-2-2h4'],
+  ['Shinies', 'M1 6l3-4h8l3 4-7 8zM1 6h14M8 14 5 6l3-4 3 4z'],
   ['Rewards', 'M1 6h14v3H1zM3 9v5h10V9M8 6v8M8 6C1 6 2-2 8 6C14-2 15 6 8 6'],
   ['Achievements', 'M4 2h8v4a4 4 0 0 1-8 0zM4 4H1q0 5 4 5m7-5h3q0 5-4 5M8 10v4m-3 0h6'],
 ] as const;
 type Section = (typeof dashboard)[number][0];
 export function CrewPanel({ crew, close, initial = 'Crew' }: { crew: Crew; close: () => void; initial?: 'Crew' | 'Rewards' }) {
-  const [page, show] = useState<'Crew' | 'Wardrobe' | 'Scrapbook' | Section | { tryOn: Gear }>(initial);
-  const preview = typeof page === 'object';
+  const [page, show] = useState<'Crew' | 'Wardrobe' | 'Scrapbook' | Section | { tryOn: Gear } | { visit: Pet }>(initial);
+  const preview = typeof page === 'object' && 'tryOn' in page;
+  const visit = typeof page === 'object' && 'visit' in page;
+  const title = preview ? 'Wardrobe' : visit ? 'Care' : page;
   const lastLink = useRef<HTMLButtonElement | null>(null);
   const sections = useRef<HTMLElement>(null);
   const previous = useRef(page);
@@ -141,7 +151,7 @@ export function CrewPanel({ crew, close, initial = 'Crew' }: { crew: Crew; close
     if (page === 'Crew' && typeof previous.current === 'string') sections.current?.querySelector<HTMLButtonElement>(`[data-section="${previous.current}"]`)?.focus();
     previous.current = page;
   }, [page]);
-  const back = preview ? 'Achievements' : 'Crew';
+  const back = preview ? 'Achievements' : visit ? 'Village' : 'Crew';
   const nested = page !== 'Crew' && page !== 'Wardrobe' && page !== 'Scrapbook';
   const { names, favourite, change } = crew;
   return (
@@ -158,10 +168,10 @@ export function CrewPanel({ crew, close, initial = 'Crew' }: { crew: Crew; close
       <header>
         {nested ? (
           <>
-            <button key={back} type="button" autoFocus aria-label={`Back to ${back}`} onClick={() => show(back)}>
+            <button key={`back-${back}`} type="button" autoFocus aria-label={`Back to ${back}`} onClick={() => show(back)}>
               <Icon name="back" />
             </button>
-            <strong>{preview ? 'Wardrobe' : page}</strong>
+            <strong>{title}</strong>
           </>
         ) : (
           (['Crew', 'Wardrobe', 'Scrapbook'] as const).map(label => (
@@ -186,16 +196,25 @@ export function CrewPanel({ crew, close, initial = 'Crew' }: { crew: Crew; close
         </div>
       )}
       {page !== 'Achievements' && (
-        <div className="crew-scroll" key={preview ? 'Wardrobe' : page}>
+        <div className="crew-scroll" key={title}>
           {crew.unsaved && <p role="alert">Can’t save changes on this device.</p>}
           {page === 'Crew' ? (
             <>
               <div className="crew-portraits" role="group" aria-label="Choose favourite">
                 {pets.map(pet => {
-                  const label = `${names[pet]} · ${pet} ${roles[pet]}`;
+                  const shiny = crew.shiny.includes(pet);
+                  const label = `${names[pet]} · ${pet} ${roles[pet]}${shiny ? ` · ${shinyNames[pet]}` : ''}`;
                   return (
-                    <button type="button" key={pet} aria-label={label} title={label} aria-pressed={pet === favourite} style={{ color: colors[pet] }} onClick={() => change({ favourite: pet })}>
-                      <Portrait pet={pet} />
+                    <button
+                      type="button"
+                      key={pet}
+                      aria-label={label}
+                      title={label}
+                      aria-pressed={pet === favourite}
+                      style={{ color: (shiny ? shinyColors : colors)[pet] }}
+                      onClick={() => change({ favourite: pet })}
+                    >
+                      <Portrait pet={pet} shiny={shiny} />
                     </button>
                   );
                 })}
@@ -217,9 +236,6 @@ export function CrewPanel({ crew, close, initial = 'Crew' }: { crew: Crew; close
                   }}
                 />
               </label>
-              <label className="crew-weather">
-                <input type="checkbox" checked={crew.rain} onChange={event => change({ rain: event.target.checked })} /> Rainy day
-              </label>
               <nav ref={sections} className="crew-dashboard" aria-label="Crew activities">
                 {dashboard.map(([section, path]) => (
                   <button key={section} type="button" data-section={section} onClick={() => show(section)}>
@@ -229,8 +245,17 @@ export function CrewPanel({ crew, close, initial = 'Crew' }: { crew: Crew; close
                     {section}
                   </button>
                 ))}
+                <label className="crew-weather">
+                  <input type="checkbox" checked={crew.rain} onChange={event => change({ rain: event.target.checked })} /> Rainy day
+                </label>
               </nav>
             </>
+          ) : page === 'Village' ? (
+            <Village crew={crew} visit={pet => show({ visit: pet })} />
+          ) : page === 'Care' || visit ? (
+            <CarePanel crew={crew} pet={visit ? page.visit : favourite} />
+          ) : page === 'Shinies' ? (
+            <ShinyPanel crew={crew} />
           ) : page === 'Home' ? (
             <HabitatEditor key={crew.project} crew={crew} />
           ) : page === 'Evolutions' ? (
@@ -306,7 +331,7 @@ function Wardrobe({ crew, initial }: { crew: Crew; initial?: Gear }) {
         ))}
       </div>
       <div className="wardrobe-preview">
-        <Preview animate pet={favourite} evolved={crew.evolved.includes(favourite)} outfit={!removed && !wearing ? { ...outfit, [slot]: item } : outfit} />
+        <Preview animate pet={favourite} evolved={crew.evolved.includes(favourite)} shiny={crew.shiny.includes(favourite)} outfit={!removed && !wearing ? { ...outfit, [slot]: item } : outfit} />
         <div className="wardrobe-caption">
           <div aria-live="polite">
             <p className="ellipsis">
@@ -354,7 +379,7 @@ function Wardrobe({ crew, initial }: { crew: Crew; initial?: Gear }) {
                 setRemoved(false);
               }}
             >
-              <Preview pet={favourite} evolved={crew.evolved.includes(favourite)} outfit={{ [slot]: choice }} />
+              <Preview pet={favourite} evolved={crew.evolved.includes(favourite)} shiny={crew.shiny.includes(favourite)} outfit={{ [slot]: choice }} />
               {worn ? (
                 <Icon name="check" />
               ) : (
@@ -374,9 +399,9 @@ function Wardrobe({ crew, initial }: { crew: Crew; initial?: Gear }) {
 }
 
 /** Static resting pose; the dressing room and desktop share signatures and outfit layers. */
-export function Preview({ pet, outfit, animate = false, evolved = false }: { pet: Pet; outfit: Outfit; animate?: boolean; evolved?: boolean }) {
+export function Preview({ pet, outfit, animate = false, evolved = false, shiny = false }: { pet: Pet; outfit: Outfit; animate?: boolean; evolved?: boolean; shiny?: boolean }) {
   return (
-    <svg className="wardrobe-pet" viewBox="54 16 152 126" aria-hidden="true">
+    <svg className="wardrobe-pet" viewBox="54 16 152 126" aria-hidden="true" style={{ '--crew-color': (shiny ? shinyColors : colors)[pet] } as CSSProperties}>
       <path className="solid" d="M130 60V45" />
       <circle className="bulb" cx="130" cy="43" r="5" />
       <rect className="solid" x="112" y="124" width="14" height="14" rx="6" />
@@ -390,6 +415,7 @@ export function Preview({ pet, outfit, animate = false, evolved = false }: { pet
       <path className="ring" d="M84 100a46 11 0 0 0 92 0" />
       <g className="crew-art" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="#15141a">
         {evolved ? <EvolutionArt pet={pet} animate={animate} /> : <Signature pet={pet} outfit={outfit} />}
+        {shiny && <ShinyArt pet={pet} animate={animate} />}
         <OutfitArt outfit={outfit} animate={animate} />
       </g>
       <circle className="shell" cx="88" cy="106" r="8.5" />
@@ -517,6 +543,7 @@ export function CrewArt({ crew, animate }: { crew: Crew; animate: boolean }) {
   return (
     <g className="crew-art" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="#15141a" pointerEvents="none">
       {crew.evolved.includes(crew.favourite) ? <EvolutionArt pet={crew.favourite} animate={animate} /> : <Signature pet={crew.favourite} outfit={outfit} />}
+      {crew.shiny.includes(crew.favourite) && <ShinyArt pet={crew.favourite} animate={animate} />}
       <OutfitArt outfit={outfit} animate={animate} />
     </g>
   );

@@ -109,12 +109,12 @@ export function EvolutionPanel({ crew }: { crew: Crew }) {
       <div className="evolution-pets" role="group" aria-label="Preview forms">
         {pets.map(choice => (
           <button key={choice} type="button" aria-label={`Preview ${forms[choice]}`} aria-pressed={pet === choice} style={tint(choice)} onClick={() => inspect(choice)}>
-            <Preview pet={choice} outfit={{}} evolved />
+            <Preview pet={choice} shiny={crew.shiny.includes(choice)} outfit={{}} evolved />
           </button>
         ))}
       </div>
       <div className="wardrobe-preview" style={tint(pet)} aria-live="polite">
-        <Preview pet={pet} outfit={crew.outfits[pet] ?? {}} animate evolved />
+        <Preview pet={pet} shiny={crew.shiny.includes(pet)} outfit={crew.outfits[pet] ?? {}} animate evolved />
         <div className="evolution-copy">
           <p className="ellipsis">
             {crew.names[pet]} · {active ? 'Active' : 'Preview'}

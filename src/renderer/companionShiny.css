@@ -1,0 +1,76 @@
+.crew-scroll:has(.shiny-choices) {
+  gap: 4px;
+  padding-block: 5px;
+}
+.shiny-choices {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+.shiny-choices button {
+  min-width: 0;
+  padding: 2px;
+}
+.shiny-compare {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  text-align: center;
+  font-size: 12px;
+}
+.shiny-compare > div + div {
+  border-left: 1px solid var(--line);
+}
+.shiny-compare .wardrobe-pet {
+  width: 72px;
+  margin: auto;
+}
+.shiny-compare:has(+ .shiny-status:last-child) .wardrobe-pet {
+  width: 106px;
+}
+.shiny-status {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  min-height: 24px;
+}
+.shiny-status button {
+  padding: 3px 10px;
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+}
+.shiny-status button:hover {
+  background: color-mix(in srgb, var(--accent) 24%, var(--panel));
+}
+.shiny-odds {
+  font-size: 12px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .shiny-idle .shiny-glint {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: shiny-glint 3.6s ease-in-out infinite;
+  }
+  .shiny-idle .shiny-glint:last-child {
+    animation-delay: -1.8s;
+  }
+  .shiny-idle > g {
+    animation: shiny-polish 3.6s ease-in-out infinite;
+  }
+}
+@keyframes shiny-glint {
+  0%, 62%, 100% {
+    transform: translateY(4px) scale(0.45) rotate(-20deg);
+    opacity: 0.35;
+  }
+  28% {
+    transform: translateY(-4px) scale(1.15) rotate(10deg);
+    opacity: 1;
+  }
+}
+@keyframes shiny-polish {
+  50% {
+    fill: white;
+  }
+}

@@ -1,5 +1,5 @@
-import type { Crew } from './CompanionCrew.tsx';
-import { achievement, collectionOf, gear, furniture, pets, rewardName, unlockHint, unlocked, type Gear, type Reward } from './companionCrew.ts';
+import { Preview, type Crew } from './CompanionCrew.tsx';
+import { achievement, collectionOf, gear, furniture, pets, rewardName, shinyNames, shinyOdds, unlockHint, unlocked, type Gear, type Reward } from './companionCrew.ts';
 import { festivalWindow } from './companionFestivals.ts';
 import './companionAchievements.css';
 
@@ -53,6 +53,32 @@ export function Achievements({ crew, tryOn }: { crew: Crew; tryOn: (item: Gear) 
         <span className={crew.groupUnlocked ? 'ok-text' : 'faint'}>{crew.groupUnlocked ? 'Earned' : 'Locked'}</span>
       </div>
       <p>Run five workers in one session.</p>
+      <details className="shiny-achievements">
+        <summary>
+          <span>
+            {crew.discovered.length} / {pets.length}
+          </span>
+          Shinies
+        </summary>
+        {crew.discovered.length < pets.length && (
+          <p>
+            1 in {shinyOdds} per completion. Guaranteed within {shinyOdds - crew.drySpell} more.
+          </p>
+        )}
+        {pets.map(pet => {
+          const found = crew.discovered.includes(pet);
+          return (
+            <div className="achievement-item achievement-line" key={pet}>
+              <Preview pet={pet} shiny outfit={{}} />
+              <div className="ellipsis">
+                <b>{shinyNames[pet]}</b>
+                <p className="ellipsis">{crew.names[pet]}</p>
+              </div>
+              <span className={found ? 'ok-text' : 'faint'}>{found ? 'Found' : 'Locked'}</span>
+            </div>
+          );
+        })}
+      </details>
       <Unlocks crew={crew} title="Evolutions" items={pets} />
       <Unlocks crew={crew} title="Furniture" items={furniture} />
       {collections.map(({ name, items }, group) => (

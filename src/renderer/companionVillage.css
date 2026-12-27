@@ -1,0 +1,107 @@
+.crew-scroll:has(.village) {
+  gap: 4px;
+  padding: 5px 9px;
+}
+.village {
+  position: relative;
+  aspect-ratio: 230/136;
+  border-radius: 8px;
+  overflow: hidden;
+  isolation: isolate;
+}
+.village > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  pointer-events: none;
+}
+.crew-panel .village button[aria-pressed] {
+  --accent: var(--crew-color);
+  display: block;
+  position: absolute;
+  translate: -50% -50%;
+  width: 24%;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  border-radius: 50%;
+}
+.village button::before {
+  content: '';
+  position: absolute;
+  inset: 84% 15% -5%;
+  background: #14252d88;
+  border-radius: 50%;
+}
+.village button[aria-pressed='true']::before,
+.village button:hover::before {
+  border: 2px solid #fff1ae;
+  background: var(--crew-color);
+}
+.village button span {
+  position: relative;
+  display: block;
+  transform-origin: 50% 95%;
+}
+.village-games,.village-visit {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  font-size: 12px;
+}
+.village-games button,.village-visit button {
+  padding: 3px 9px;
+  justify-content: center;
+  min-height: 25px;
+}
+.village-games button {
+  flex: 1;
+}
+.village-pass {
+  transform: translate(14px, -3px) scale(.8);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .village-pass {
+    opacity: 0;
+    animation: village-pass calc(5 * var(--beat)) ease-in-out infinite;
+  }
+  .village button span {
+    animation: village-nod calc(5 * var(--beat)) ease-in-out infinite;
+  }
+  .village[data-game='Dance'] button span {
+    animation-name: village-dance;
+  }
+  .village[data-game='Ball'] button span {
+    animation-name: village-catch;
+  }
+  .village[data-game='Picnic'] button span {
+    animation-name: village-bite;
+  }
+}
+@keyframes village-pass {
+  0%,20%,100% {opacity: 0;}
+  1% {opacity: 1; transform: translate(0, 0) scale(.8);}
+  10% {opacity: 1; transform: translate(calc(var(--dx) / 2), calc(var(--dy) / 2 - 16px)) scale(1.1);}
+  19% {opacity: 1; transform: translate(var(--dx),var(--dy)) scale(.8);}
+  20% {transform: translate(var(--dx),var(--dy)) scale(.8);}
+}
+@keyframes village-nod {
+  0%,13%,100% {transform: none;}
+  6% {transform: rotate(9deg) translateY(-2px);}
+}
+@keyframes village-catch {
+  0%,14%,100% {transform: none;}
+  3% {transform: scale(1.1,.86);}
+  8% {transform: translateY(-7px);}
+}
+@keyframes village-dance {
+  0%,20%,40%,60%,80%,100% {transform: rotate(-9deg);}
+  10% {transform: translateY(-10px) rotate(16deg);}
+  30%,50%,70%,90% {transform: translateY(-2px) rotate(8deg);}
+}
+@keyframes village-bite {
+  0%,6%,13%,100% {transform: none;}
+  3%,9% {transform: scale(1.1,.86);}
+}

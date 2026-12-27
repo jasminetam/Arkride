@@ -43,7 +43,23 @@ export const forms: Record<Pet, string> = {
   purple: 'Astral scribe',
   blue: 'Titan mechanic',
 };
-export type Reward = Gear | Furniture | Pet;
+export const shinyNames = { orange: 'Rose quartz', mint: 'Blue opal', gold: 'Amethyst', purple: 'Sunstone', blue: 'Jade tide' } as const;
+export type Shiny = (typeof shinyNames)[Pet];
+export type Reward = Gear | Furniture | Pet | Shiny;
+
+export function shinyPet(item: Reward): Pet | undefined {
+  return pets.find(pet => shinyNames[pet] === item);
+}
+
+// Fold the random event UUID once, so overlapping snapshots and reloads always
+// give the same roll. The quotient selects a pet independently of the remainder.
+export function drawShiny(id: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < id.length; i++) hash = Math.imul(hash ^ id.charCodeAt(i), 0x01000193);
+  return (hash ^ (hash >>> 16)) >>> 0;
+}
+const completionLimit = 64;
+export const shinyOdds = 20;
 
 // Furniture and forms share the original milestone; there is no second ledger of grants.
 const requires: Record<Furniture | Pet, Gear | null> = {
@@ -76,11 +92,15 @@ function milestone(item: Reward): Gear | null {
 }
 
 export function unlocked(record: CrewRecord, item: Reward): boolean {
+  const pet = shinyPet(item);
+  if (pet) return record.discovered.includes(pet);
   const key = milestone(item);
   return key === null || record.earned.includes(key);
 }
 
 export function unlockHint(record: CrewRecord, item: Reward): string {
+  const pet = shinyPet(item);
+  if (pet) return record.discovered.includes(pet) ? 'Discovered' : `1 in ${shinyOdds} per completed task · next shiny within ${shinyOdds - record.drySpell}`;
   const key = milestone(item);
   return key === null ? 'Starter' : requirement(key, record);
 }
@@ -104,6 +124,10 @@ export interface CrewRecord {
   outfits: Partial<Record<Pet, Outfit>>;
   rooms: Record<string, Room>;
   evolved: Pet[];
+  discovered: Pet[];
+  shiny: Pet[];
+  drySpell: number;
+  recentCompletions: string[];
   pending: Reward[];
   history: Reward[];
   earned: Gear[];
@@ -121,6 +145,10 @@ export function newCrew(adoptedAt: number): CrewRecord {
     outfits: {},
     rooms: {},
     evolved: [],
+    discovered: [],
+    shiny: [],
+    drySpell: 0,
+    recentCompletions: [],
     pending: [],
     history: [],
     earned: ['Star cape', 'Bow tie'],
@@ -128,6 +156,11 @@ export function newCrew(adoptedAt: number): CrewRecord {
     souvenirs: [],
     scrapbook: [],
   };
+}
+
+export function toggleShiny(record: CrewRecord, pet: Pet): Pet[] {
+  if (!record.discovered.includes(pet)) return record.shiny;
+  return record.shiny.includes(pet) ? record.shiny.filter(active => active !== pet) : [...record.shiny, pet];
 }
 
 export function toggleEvolution(record: CrewRecord, pet: Pet): Pet[] {
@@ -277,7 +310,15 @@ export function restoreCrew(value: unknown, now: number): CrewRecord {
   // Replay the retained moments once so a pass or handoff from before the wardrobe
   // update still counts. Longer-lived counters survive even if the page rolled over.
   const history = Array.isArray(saved.scrapbook) ? saved.scrapbook.filter(isMemory).slice(0, 32).reverse() : [];
-  const restored = progressEvents(awardCounts(record), history, false);
+  const restored = progressEvents(awardCounts(record), history, 'restore');
+  restored.discovered = strings(saved.discovered).filter((key): key is Pet => Object.hasOwn(shinyNames, key));
+  restored.shiny = strings(saved.shiny).filter((key): key is Pet => restored.discovered.includes(key as Pet));
+  const misses = saved.drySpell ?? 0;
+  if (Number.isInteger(misses) && misses >= 0 && misses < shinyOdds && restored.discovered.length < pets.length) restored.drySpell = misses;
+  // Pre-discovery saves have no watermark. Their archived completions are not live draws.
+  restored.recentCompletions = Array.isArray(saved.recentCompletions)
+    ? strings(saved.recentCompletions).slice(-completionLimit)
+    : history.filter(event => event.kind === 'complete').map(event => event.id);
   for (const pet of pets) {
     const name = saved.names?.[pet];
     if (typeof name === 'string' && name.trim()) restored.names[pet] = name;
@@ -305,7 +346,7 @@ export function restoreCrew(value: unknown, now: number): CrewRecord {
     restored.rooms = Object.fromEntries(rooms);
   }
   // Replay and migration populate the archive, never the unseen queue.
-  const granted = rewardsFor(restored.earned, 0);
+  const granted = [...restored.discovered.map(pet => shinyNames[pet]).reverse(), ...rewardsFor(restored.earned, 0)];
   const validRewards = (list: unknown) => strings(list).filter((item): item is Reward => granted.includes(item as Reward));
   restored.history = [...new Set([...validRewards(saved.history), ...granted])];
   restored.pending = validRewards(saved.pending);
@@ -336,14 +377,18 @@ export function progressCrew(record: CrewRecord, state: CompanionState, now = ne
   }
   const events = state.petEvents;
   const captain = !record.earned.includes('Captain’s hat') && (state.workers >= 5 || state.sessions?.some(row => row.workers >= 5));
-  const next = events?.length || captain ? progressEvents(record, events, !!captain) : record;
-  if (next.earned.length === previous) return next;
-  const added = rewardsFor(next.earned, previous);
+  const next = events?.length || captain ? progressEvents(record, events, 'live', captain) : record;
+  if (next.earned.length === previous && next.discovered === record.discovered) return next;
+  const added: Reward[] = [];
+  for (let i = next.discovered.length - 1; i >= record.discovered.length; i--) added.push(shinyNames[next.discovered[i]]);
+  added.push(...rewardsFor(next.earned, previous));
   return { ...next, history: [...added, ...next.history], pending: [...next.pending, ...added] };
 }
 
-function progressEvents(record: CrewRecord, events: PetEvent[] | undefined, captain: boolean): CrewRecord {
+function progressEvents(record: CrewRecord, events: PetEvent[] | undefined, source: 'live' | 'restore', captain = false): CrewRecord {
   let next = record;
+  let completions: string[] | undefined;
+  let drySpell = record.drySpell;
   function earn(item: Gear) {
     if (!next.earned.includes(item)) next = { ...next, earned: [...next.earned, item] };
   }
@@ -351,7 +396,7 @@ function progressEvents(record: CrewRecord, events: PetEvent[] | undefined, capt
   // A snapshot contains the recent tail, oldest first. Start after the last recorded
   // moment so equal timestamps don't hide a new event or resurrect an evicted one.
   const last = record.scrapbook[0];
-  const start = last && events ? events.findLastIndex(event => event.id === last.id) + 1 : 0;
+  const start = last && events ? events.findIndex(event => event.id === last.id) + 1 : 0;
   const memories: PetEvent[] = [];
   for (let i = start; events && i < events.length; i++) {
     const event = events[i];
@@ -371,9 +416,22 @@ function progressEvents(record: CrewRecord, events: PetEvent[] | undefined, capt
           next = { ...next, bugs: [...next.bugs, event.id] };
         }
         break;
-      case 'complete':
+      case 'complete': {
+        if (source === 'live' && ((last && event.at < last.at) || (completions ?? record.recentCompletions).includes(event.id) || record.scrapbook.some(m => m.id === event.id))) continue;
         if (event.project && !next.souvenirs.includes(event.project)) next = { ...next, souvenirs: [...next.souvenirs, event.project] };
+        if (source === 'restore' || next.discovered.length === pets.length) break;
+        completions ??= record.recentCompletions.slice();
+        completions.push(event.id);
+        const roll = drawShiny(event.id);
+        drySpell++;
+        if (roll % shinyOdds === 0 || drySpell === shinyOdds) {
+          const remaining = pets.filter(pet => !next.discovered.includes(pet));
+          const pet = remaining[Math.floor(roll / shinyOdds) % remaining.length];
+          next = { ...next, discovered: [...next.discovered, pet] };
+          drySpell = 0;
+        }
         break;
+      }
       case 'pass':
         earn('Bee suit');
         break;
@@ -385,6 +443,10 @@ function progressEvents(record: CrewRecord, events: PetEvent[] | undefined, capt
     }
     if (last && event.at < last.at) continue;
     if (!record.scrapbook.some(m => m.id === event.id) && !memories.some(m => m.id === event.id)) memories.push(event);
+  }
+  if (completions) {
+    if (completions.length > completionLimit) completions.splice(0, completions.length - completionLimit);
+    next = { ...next, recentCompletions: completions, drySpell };
   }
   if (record.bugs !== next.bugs || record.souvenirs !== next.souvenirs || record.earned !== next.earned) next = awardCounts(next);
   return memories.length ? { ...next, scrapbook: [...memories.reverse(), ...record.scrapbook].slice(0, 32) } : next;

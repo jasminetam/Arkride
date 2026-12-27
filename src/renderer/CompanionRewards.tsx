@@ -1,6 +1,6 @@
-import { useEffectEvent, useLayoutEffect, useState, type CSSProperties } from 'react';
-import { colors, Preview, type Crew } from './CompanionCrew.tsx';
-import { furniture, pets, rewardName, slotOf, type Furniture, type Pet, type Reward } from './companionCrew.ts';
+import { useEffectEvent, useLayoutEffect, useState } from 'react';
+import { Preview, type Crew } from './CompanionCrew.tsx';
+import { furniture, pets, gear, rewardName, shinyPet, slotOf, type Furniture, type Pet, type Reward, type Gear } from './companionCrew.ts';
 import { FurnitureArt } from './CompanionHabitat.tsx';
 import { Icon } from './Icon.tsx';
 import './companionRewards.css';
@@ -13,7 +13,11 @@ function isFurniture(item: Reward): item is Furniture {
   return furniture.some(piece => piece === item);
 }
 
-function RewardArt({ item, favourite }: { item: Reward; favourite: Pet }) {
+function isGear(item: Reward): item is Gear {
+  return gear.some(piece => piece === item);
+}
+
+function RewardArt({ item, crew }: { item: Reward; crew: Crew }) {
   if (isFurniture(item)) {
     return (
       <svg viewBox="0 0 48 48" aria-hidden="true">
@@ -21,12 +25,9 @@ function RewardArt({ item, favourite }: { item: Reward; favourite: Pet }) {
       </svg>
     );
   }
-  const pet = isPet(item) ? item : favourite;
-  return (
-    <span style={{ '--crew-color': colors[pet] } as CSSProperties}>
-      <Preview pet={pet} evolved={isPet(item)} outfit={isPet(item) ? {} : { [slotOf(item)]: item }} />
-    </span>
-  );
+  if (isPet(item)) return <Preview pet={item} evolved shiny={crew.shiny.includes(item)} outfit={{}} />;
+  if (isGear(item)) return <Preview pet={crew.favourite} shiny={crew.shiny.includes(crew.favourite)} outfit={{ [slotOf(item)]: item }} />;
+  return <Preview pet={shinyPet(item)!} shiny outfit={{}} />;
 }
 
 function Gift() {
@@ -99,7 +100,7 @@ function RewardBatch({ crew, available, open }: RevealProps) {
         <span className="reward-emblem">
           <Gift />
           <span className="reward-prize">
-            <RewardArt item={item} favourite={crew.favourite} />
+            <RewardArt item={item} crew={crew} />
           </span>
         </span>
         <span className="reward-copy" id="reward-summary" role="status">
@@ -116,17 +117,17 @@ function RewardBatch({ crew, available, open }: RevealProps) {
 }
 
 export function RewardHistory({ crew }: { crew: Crew }) {
-  if (!crew.history.length) return <p>Complete achievements to unlock outfits, furniture and evolutions. Your rewards will appear here.</p>;
+  if (!crew.history.length) return <p>Earn outfits, furniture, evolutions and shinies. Your rewards will appear here.</p>;
   return (
     <ol className="reward-history" aria-label="Rewards, newest first">
       {crew.history.map(item => (
         <li key={item}>
           <span className="reward-emblem">
-            <RewardArt item={item} favourite={crew.favourite} />
+            <RewardArt item={item} crew={crew} />
           </span>
           <span>
             <strong>{rewardName(item)}</strong>
-            {isPet(item) ? 'Evolution' : isFurniture(item) ? 'Furniture' : slotOf(item) === 'costume' ? 'Costume' : 'Accessory'}
+            {isPet(item) ? 'Evolution' : isFurniture(item) ? 'Furniture' : !isGear(item) ? `Shiny · ${crew.names[shinyPet(item)!]}` : slotOf(item) === 'costume' ? 'Costume' : 'Accessory'}
           </span>
         </li>
       ))}

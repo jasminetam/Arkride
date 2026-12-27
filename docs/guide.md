@@ -64,6 +64,14 @@ After at least a minute away from the Arkride window, returning to it briefly sh
 
 **My crew.** Right-click and choose **My crew**. Pick the orange organizer, mint perfectionist, gold fireball, purple bookworm or blue engineer as your favourite. Edit its name and press Enter. Choose **Rainy day** for rain gear; Arkride doesn’t check your location or the weather. While idle, watch for fishing, card games, a pillow fort, a tiny laptop, cursor chasing and shared naps. Local time brings midnight snacks, Halloween costumes, Christmas gifts and a cake on the anniversary of first opening the companion.
 
+**Care.** Choose **Care** to spend time with your favourite. Offer a berry, cookie or melon. Click or rub the pet to show affection, or choose **Toss left** or **Toss right** to play fetch. You can also Tab to the pet and press Space. No pet gets hungry or loses anything if you skip a visit, and playing doesn’t earn rewards.
+
+**Village.** All five pets live here, with their own houses, names and outfits. Watch them greet each other or choose **Picnic**, **Ball** or **Dance**. Select a resident and choose **Visit for care** to spend time with that pet without changing your desktop favourite. The back arrow or Escape returns to the village.
+
+**Shinies.** Each new task completion the companion sees has a 1 in 20 chance of revealing a new colour and markings. If 19 completions pass without a discovery, the next one is guaranteed. There are five to find: Rose quartz, Blue opal, Amethyst, Sunstone and Jade tide. You won’t get duplicates. Reopening a session doesn’t give another chance.
+
+Choose **Shinies** to compare any pet’s two looks and check your progress. After a discovery, select the pet and choose **Use shiny** or **Use original**. This changes only that pet’s appearance, keeping its outfit and evolution. Shine effects pause while the pet is working or sleeping, and with reduced motion.
+
 **Wardrobe.** Each pet can wear one costume and one accessory. Choose a favourite in **Crew**, then open **Wardrobe**. Select **Costumes** or **Accessories** and browse **Classic**, **Seasonal** or **Legendary**. Select a picture to preview the item on your pet. Choose **Wear** to replace just that slot, or select a checked item and choose **Take off**. Switch favourites to dress another pet. Each remembers its own outfit.
 
 **Rewards.** When the pet earns something, a silent gift opens above it. Several unlocks can arrive together. Click the gift for the full list or dismiss it with the cross. It waits until the pet is idle, menus and cards are closed, and Focus and Pocket modes are off. **My crew → Crew → Rewards** shows past unlocks, newest first. Nothing equips itself. Closing the companion before the reveal finishes keeps the gift for next time.
@@ -80,7 +88,7 @@ Start with an oak stool, a fern, a star print and a braided rug. A passing test 
 - Purple becomes the **Astral scribe** after three project souvenirs.
 - Blue becomes the **Titan mechanic** after the first commit.
 
-**Achievements.** Open **My crew → Crew → Achievements** to check all 26 wardrobe items, 12 furnishings, five evolutions, bug fixes, project souvenirs and the group routine. Expand a collection for the requirements and progress of each item. Choose **Try on** to preview even a locked outfit without changing yours. The back arrow returns to your progress.
+**Achievements.** Open **My crew → Crew → Achievements** to check all 26 wardrobe items, 12 furnishings, five evolutions, five shinies, bug fixes, project souvenirs and the group routine. Expand a collection for the requirements and progress of each item. Choose **Try on** to preview even a locked outfit without changing yours. The back arrow returns to your progress.
 
 The star cape and bow tie are yours to start with. Pass a test for the bee suit or finish a worker handoff for the sprout. A first commit unlocks the backpack, five workers unlock the captain’s hat and a rare group routine, a release unlocks the rocket suit and a recovery unlocks the bandage. Collect project souvenirs for the garden cloak, pilot goggles, moon suit, orbit ring and royal robe. Detected fixes earn the wizard hat, flower crown, dragon suit and eventually the golden net at 100 fixes.
 

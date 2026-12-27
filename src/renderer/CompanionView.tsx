@@ -703,7 +703,8 @@ function Creature({
   const costume = crew?.outfits[crew.favourite]?.costume;
   const asleep = play.variant.name === 'doze' || play.variant.name === 'dream' || play.variant.name === 'meditate';
   const room = !fixed && state?.mood === 'idle' && crew?.rooms[crew.project ?? ''];
-  const animatedIdle = state?.mood === 'idle' && !dragging && !asleep && !!(evolved || (costume && collectionOf(costume) === 'Legendary'));
+  const animatedIdle = state?.mood === 'idle' && !dragging && !asleep;
+  const specialIdle = animatedIdle && (evolved || (costume && collectionOf(costume) === 'Legendary'));
   return (
     <svg ref={svg} className="stage" viewBox="0 0 260 150" aria-hidden="true" data-scene={play.scene} data-playing={play.variant.name}>
       {room && (
@@ -968,7 +969,7 @@ function Creature({
       {!fixed && crew && state && (
         <>
           <Workshop state={state} crew={crew} onScene={onScene} />
-          {!animatedIdle && (!room || play.turn > 0 || dragging) && <PetLife state={state} crew={crew} dragging={dragging} variant={play.variant.name} turn={play.turn} />}
+          {!specialIdle && (!room || play.turn > 0 || dragging) && <PetLife state={state} crew={crew} dragging={dragging} variant={play.variant.name} turn={play.turn} />}
         </>
       )}
     </svg>

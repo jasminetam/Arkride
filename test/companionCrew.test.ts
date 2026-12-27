@@ -4,17 +4,22 @@ import {
   achievement,
   collectionOf,
   decorate,
+  drawShiny,
   furniture,
   gear,
   habitat,
   newCrew,
+  pets,
   progressCrew as atDate,
   requirement,
   restoreCrew,
   rewardName,
+  shinyNames,
+  shinyPet,
   slotOf,
   toggleEvolution,
   toggleGear,
+  toggleShiny,
   unlocked,
   unlockHint,
   type CrewRecord,
@@ -29,6 +34,109 @@ function progressCrew(record: CrewRecord, snapshot: CompanionState) {
 function event(at: number, kind: PetEvent['kind'], project = 'garden'): PetEvent {
   return { id: `event-${at}`, at, kind, project, workers: 0 };
 }
+
+// UUID-shaped fixtures, never a random draw or a wall-clock dependency.
+const finishes = Array.from({ length: 256 }, (_, i) => ({ ...event(i + 1, 'complete'), id: `e30fc7af-842d-4d56-a301-${i.toString(16).padStart(12, '0')}` }));
+const misses = finishes.filter(e => drawShiny(e.id) % 20 !== 0);
+const lucky = finishes.find(e => drawShiny(e.id) % 20 === 0)!;
+
+test('a lucky completion discovers immediately, saves the reveal and allows a reversible per-pet palette', () => {
+  const initial = newCrew(1);
+  assert.equal(toggleShiny(initial, 'orange'), initial.shiny);
+  const snapshot = { ...state, petEvents: [lucky, lucky] };
+  const crew = progressCrew(initial, snapshot);
+  assert.equal(crew.discovered.length, 1);
+  const [pet] = crew.discovered;
+  const name = shinyNames[pet];
+  assert.equal(shinyPet(name), pet);
+  assert.equal(shinyPet(pet), undefined);
+  assert.equal(rewardName(name), name);
+  assert.equal(unlocked(initial, name), false);
+  assert.equal(unlocked(crew, name), true);
+  assert.equal(crew.drySpell, 0);
+  assert.deepEqual(crew.shiny, []);
+  assert.deepEqual(crew.pending, [name, 'Garden cloak']);
+  assert.deepEqual(crew.history, crew.pending);
+  crew.shiny = toggleShiny(crew, pet);
+  assert.deepEqual(crew.shiny, [pet]);
+  const restored = restoreCrew(JSON.parse(JSON.stringify(crew)), 100);
+  assert.deepEqual(restored, crew);
+  restored.pending = [];
+  assert.equal(progressCrew(restored, snapshot), restored);
+  assert.deepEqual(toggleShiny(restored, pet), []);
+  assert.deepEqual(restoreCrew(restored, 200).pending, []);
+});
+
+test('every twentieth distinct unlucky finish guarantees a new shiny, including across overlapping logs and restarts', () => {
+  let crew = newCrew(1);
+  for (let i = 0; i < 5; i++) {
+    const end = (i + 1) * 20;
+    crew = progressCrew(crew, { ...state, petEvents: misses.slice(Math.max(0, end - 64), end - 1) });
+    assert.equal(crew.drySpell, 19);
+    assert.equal(crew.discovered.length, i);
+    crew = restoreCrew(JSON.parse(JSON.stringify(crew)), 200);
+    const snapshot = { ...state, petEvents: misses.slice(Math.max(0, end - 64), end) };
+    crew = progressCrew(crew, snapshot);
+    assert.equal(crew.drySpell, 0);
+    assert.equal(crew.discovered.length, i + 1);
+    assert.equal(progressCrew(crew, snapshot), crew);
+  }
+  assert.deepEqual(new Set(crew.discovered), new Set(pets));
+  assert.equal(crew.recentCompletions.length, 64);
+  assert.deepEqual(
+    crew.history.filter(shinyPet),
+    [...crew.discovered].reverse().map(pet => shinyNames[pet]),
+  );
+  const after = progressCrew(crew, { ...state, petEvents: misses.slice(100, 125) });
+  assert.equal(after.drySpell, 0);
+  assert.deepEqual(after.history, crew.history);
+  assert.deepEqual(after.pending, crew.pending);
+  crew.shiny = toggleShiny(crew, 'mint');
+  crew.shiny = toggleShiny(crew, 'blue');
+  assert.deepEqual(toggleShiny(restoreCrew(crew, 300), 'mint'), ['blue']);
+});
+
+test('same-time completions survive scrapbook eviction, older snapshots and repeated IDs without rerolling', () => {
+  const sameTime = misses.slice(0, 65).map(e => ({ ...e, at: 500 }));
+  const first = progressCrew(newCrew(1), { ...state, petEvents: sameTime.slice(0, 64) });
+  assert.equal(first.drySpell, 4);
+  assert.equal(first.scrapbook.length, 32);
+  const restored = restoreCrew(first, 501);
+  assert.equal(progressCrew(restored, { ...state, petEvents: sameTime.slice(0, 20) }), restored);
+  const next = progressCrew(restored, { ...state, petEvents: [...sameTime.slice(1), sameTime[63]] });
+  assert.equal(next.drySpell, 5);
+  assert.equal(next.recentCompletions.length, 64);
+  assert.equal(progressCrew(next, { ...state, petEvents: [misses[0]] }), next);
+  const evicted = progressCrew(next, { ...state, petEvents: Array.from({ length: 32 }, (_, i) => event(501 + i, 'pass')) });
+  assert.equal(progressCrew(evicted, { ...state, petEvents: sameTime.slice(1) }), evicted);
+});
+
+test('old scrapbook finishes and non-completion activity never roll a shiny', () => {
+  const old = { adoptedAt: 5, favourite: 'mint', scrapbook: [lucky] };
+  const crew = restoreCrew(old, 100);
+  assert.deepEqual(crew.discovered, []);
+  assert.deepEqual(crew.pending, []);
+  assert.equal(crew.drySpell, 0);
+  assert.equal(progressCrew(crew, { ...state, petEvents: [lucky] }), crew);
+  const activity = progressCrew(crew, { ...state, petEvents: [event(300, 'pass'), event(301, 'handoff'), event(302, 'commit'), event(303, 'bug')] });
+  assert.equal(activity.drySpell, 0);
+  assert.deepEqual(activity.discovered, []);
+  const cleaned = restoreCrew({ ...old, discovered: ['mint', 'mint', 'unknown'], shiny: ['orange', 'mint', 'mint'], drySpell: 20, pending: ['Rose quartz', 'Blue opal'] }, 400);
+  assert.deepEqual(cleaned.discovered, ['mint']);
+  assert.deepEqual(cleaned.shiny, ['mint']);
+  assert.deepEqual(cleaned.pending, ['Blue opal']);
+  assert.equal(cleaned.drySpell, 0);
+});
+
+test('the same ordered UUID stream gives identical discoveries with one-at-a-time or batched delivery', () => {
+  const batch = progressCrew(newCrew(1), { ...state, petEvents: finishes.slice(0, 64) });
+  const stream = finishes.slice(0, 64).reduce((crew, finish) => progressCrew(crew, { ...state, petEvents: [finish] }), newCrew(1));
+  assert.deepEqual(batch.discovered, stream.discovered);
+  assert.equal(batch.drySpell, stream.drySpell);
+  assert.deepEqual(batch.recentCompletions, stream.recentCompletions);
+  assert.deepEqual(new Set(batch.pending), new Set(stream.pending));
+  assert.equal(batch.discovered.length, new Set(batch.discovered).size);
+});
 
 test('a burst queues only new gear, furniture and forms; replay and reload cannot celebrate acknowledged rewards again', () => {
   const initial = newCrew(7);
