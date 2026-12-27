@@ -1,9 +1,31 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { companionBounds, movedCompanion } from '../src/main/companionBounds.ts';
+import { companionBounds, movedCompanion, sessionBounds } from '../src/main/companionBounds.ts';
 
 const left = { x: -1920, y: -200, width: 1920, height: 1040 };
 const narrow = { x: 0, y: 40, width: 400, height: 900 };
+
+test('each session size keeps the bottom-right corner of the pet on a negative-origin display', () => {
+  const anchor = { x: -900, y: 100 };
+  assert.deepEqual(sessionBounds(anchor, left, 'small'), { x: -900, y: 100, width: 260, height: 260 });
+  assert.deepEqual(sessionBounds(anchor, left, 'medium'), { x: -1020, y: -40, width: 380, height: 400 });
+  assert.deepEqual(sessionBounds(anchor, left, 'large'), { x: -1140, y: -180, width: 500, height: 540 });
+});
+
+test('clamping the session to the work area preserves the saved pet position for collapse', () => {
+  const anchor = { x: -1900, y: -150 };
+  assert.deepEqual(sessionBounds(anchor, left, 'large'), { x: -1920, y: -200, width: 500, height: 540 });
+  assert.deepEqual(anchor, { x: -1900, y: -150 });
+  assert.deepEqual(companionBounds(anchor, left, 0).bounds, { x: -1900, y: -150, width: 260, height: 260 });
+  assert.deepEqual(sessionBounds({ x: -100, y: 700 }, left, 'large'), { x: -500, y: 300, width: 500, height: 540 });
+});
+
+test('sessions shrink only the dimensions that exceed the work area, even below pet size', () => {
+  const anchor = { x: 100, y: 400 };
+  assert.deepEqual(sessionBounds(anchor, narrow, 'large'), { x: 0, y: 120, width: 400, height: 540 });
+  const tiny = { x: -300, y: 40, width: 220, height: 180 };
+  assert.deepEqual(sessionBounds({ x: -300, y: 40 }, tiny, 'small'), tiny);
+});
 
 test('the first card grows left and the second right without moving the pet', () => {
   const position = { x: -900, y: -100 };

@@ -42,6 +42,7 @@ export interface PetEvent {
 }
 
 export type CompanionDock = 'pocket' | 'window' | 'free';
+export type CompanionSessionSize = 'small' | 'medium' | 'large';
 
 export interface CompanionDraft {
   text: string;
@@ -70,6 +71,8 @@ export interface CompanionBridge {
   open(sessionId?: string): void;
   draft(text: string, files: File[], sessionId?: string): Promise<void>;
   dock(mode: CompanionDock): void;
+  /** Null restores the pet and its live cards. */
+  sessionSize(size: CompanionSessionSize | null): void;
   /** Let the other four pets explore this display. Null calls them home. */
   roam(favourite: string | null): void;
   saveTodo(sessionId: string, text: string): Promise<void>;
@@ -83,7 +86,7 @@ export interface CompanionBridge {
   hover(over: boolean): void;
 }
 
-/** Width and height of the companion window. */
+/** Width and height of the pet's anchor square. */
 export const COMPANION_SIZE = 260;
 
 /** A live session, as far as the companion needs it. */

@@ -2,8 +2,8 @@ import { BrowserWindow, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, Mes
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { COMPANION_SIZE, companionAnswer, type CompanionDock, type CompanionRow, type CompanionSession, type CompanionState, companionState } from '../shared/companion.ts';
-import { companionBounds, dockedCompanion, movedCompanion } from './companionBounds.ts';
+import { COMPANION_SIZE, companionAnswer, type CompanionDock, type CompanionRow, type CompanionSession, type CompanionSessionSize, type CompanionState, companionState } from '../shared/companion.ts';
+import { companionBounds, dockedCompanion, movedCompanion, sessionBounds } from './companionBounds.ts';
 import { companionDraft } from './companionDraft.ts';
 import { CompanionRoam } from './companionRoam.ts';
 import { GUEST_SIZE, roamingPet, type RoamingPet } from './companionRoamRoute.ts';
@@ -50,6 +50,7 @@ export class Companion {
   #awaySince?: number;
   events?: PetEvents;
   #cards = 0;
+  #sessionSize: CompanionSessionSize | null = null;
   #timer: NodeJS.Timeout | undefined;
   #sent: CompanionState | undefined;
   #shown: string | undefined;
@@ -61,6 +62,7 @@ export class Companion {
     this.#host = host;
     this.#on('companion:ready', () => {
       this.#window!.setFocusable(false);
+      this.#setSessionSize(null);
       this.#sent = undefined;
       this.#send();
     });
@@ -78,6 +80,9 @@ export class Companion {
       this.#dock = mode;
       if (mode !== 'free') this.#roam(null);
       this.#place();
+    });
+    this.#on('companion:sessionSize', size => {
+      if (size === null || size === 'small' || size === 'medium' || size === 'large') this.#setSessionSize(size);
     });
     ipcMain.handle('companion:draft', async (event, text: unknown, paths: unknown, id: unknown) => {
       if (!this.#trusted(event)) throw new Error('Unknown sender');
@@ -207,6 +212,7 @@ export class Companion {
     const position = saved && Number.isFinite(saved.x) && Number.isFinite(saved.y) ? saved : undefined;
     const area = position ? workAreaFor(position) : screen.getPrimaryDisplay().workArea;
     this.#cards = 0;
+    this.#sessionSize = null;
     const { anchor, bounds } = companionBounds(position ?? { x: area.x + area.width, y: area.y + area.height }, area, this.#cards);
     this.#anchor = anchor;
     const window = new BrowserWindow({
@@ -272,9 +278,15 @@ export class Companion {
     const cards = state.companions?.length ?? 0;
     if (cards !== this.#cards) {
       this.#cards = cards;
-      this.#place();
+      if (!this.#sessionSize) this.#place();
     }
     this.#window.webContents.send('companion:state', state);
+  }
+
+  #setSessionSize(size: CompanionSessionSize | null) {
+    if (size === this.#sessionSize) return;
+    this.#sessionSize = size;
+    this.#place();
   }
 
   /** Always with its size: Windows changes it between displays of different scaling. */
@@ -283,11 +295,12 @@ export class Companion {
     const area = owner ? screen.getDisplayMatching(owner).workArea : workAreaFor(this.#anchor);
     const { anchor, bounds } = this.#dock === 'free' ? companionBounds(this.#anchor, area, this.#cards) : dockedCompanion(area, owner, this.#cards);
     if (this.#dock === 'free') this.#anchor = anchor;
-    this.#window!.setBounds(bounds);
+    this.#window!.setBounds(this.#sessionSize ? sessionBounds(anchor, area, this.#sessionSize) : bounds);
     this.#guests?.relocate(area, this.#anchor);
   }
 
   #move(dx: number, dy: number) {
+    if (this.#sessionSize) return;
     this.#roam(null);
     // The display under the pointer, so that a drag can cross from one to the next.
     const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());

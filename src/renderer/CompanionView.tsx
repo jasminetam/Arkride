@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
-import type { CompanionActivity, CompanionBridge, CompanionMood, CompanionProgress, CompanionRow, CompanionState } from '../shared/companion.ts';
+import type { CompanionActivity, CompanionBridge, CompanionMood, CompanionProgress, CompanionRow, CompanionSessionSize, CompanionState } from '../shared/companion.ts';
 import { companionScene, companionWorkers, pickVariant, SCENES, VARIANTS, type Variant } from './companionVariants.ts';
 import { CompanionMenu, type DesktopMode } from './CompanionMenu.tsx';
 import { CompanionPrompt } from './CompanionPrompt.tsx';
@@ -421,8 +421,35 @@ function Summary({ row, others = 0 }: { row: CompanionRow | CompanionState | Com
   );
 }
 
+const sessionSizeKey = 'arkride.companion.sessionSize';
+const sessionSizes = ['small', 'medium', 'large'] as const;
+
+function savedSessionSize(): CompanionSessionSize {
+  try {
+    const saved = localStorage.getItem(sessionSizeKey);
+    return sessionSizes.find(size => size === saved) ?? 'medium';
+  } catch {
+    return 'medium';
+  }
+}
+
 function Sessions({ rows, initialId, collapse }: { rows: CompanionRow[]; initialId?: string; collapse: () => void }) {
   const [id, select] = useState(initialId);
+  const [size, setSize] = useState(savedSessionSize);
+  useLayoutEffect(() => {
+    window.companion?.sessionSize(size);
+  }, [size]);
+  useLayoutEffect(() => () => window.companion?.sessionSize(null), []);
+
+  function resize(next: CompanionSessionSize) {
+    setSize(next);
+    try {
+      localStorage.setItem(sessionSizeKey, next);
+    } catch {
+      // Keep resizing available when storage is disabled.
+    }
+  }
+
   const selected = rows.find(row => row.id === id);
   if (id !== undefined && !selected) select(undefined);
 
@@ -442,13 +469,20 @@ function Sessions({ rows, initialId, collapse }: { rows: CompanionRow[]; initial
             <button type="button" className="icon-button" title="Back" aria-label="Back" onClick={() => select(undefined)}>
               <Icon name="back" />
             </button>
-            <strong>Session details</strong>
+            <strong>Details</strong>
           </>
         ) : (
           <strong>
             Sessions <span className="faint">{rows.length}</span>
           </strong>
         )}
+        <div className="session-sizes" role="group" aria-label="Session panel size">
+          {sessionSizes.map(option => (
+            <button type="button" key={option} aria-label={option} title={`Use ${option} panel`} aria-pressed={size === option} onClick={() => resize(option)}>
+              {option[0].toUpperCase()}
+            </button>
+          ))}
+        </div>
         <button type="button" className="icon-button" title="Collapse" aria-label="Collapse" onClick={collapse}>
           <Icon name="close" />
         </button>

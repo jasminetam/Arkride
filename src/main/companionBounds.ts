@@ -1,8 +1,23 @@
-import { clampCompanion, COMPANION_SIZE } from '../shared/companion.ts';
+import { clampCompanion, COMPANION_SIZE, type CompanionSessionSize } from '../shared/companion.ts';
 
 const CARD_WIDTH = 252;
 const MIN_CARD_WIDTH = 180;
 const STACK_STEP = 76;
+
+const SESSION_SIZES = {
+  small: { width: COMPANION_SIZE, height: COMPANION_SIZE },
+  medium: { width: 380, height: 400 },
+  large: { width: 500, height: 540 },
+};
+
+/** Grow up and left from the pet's bottom-right corner without moving its saved anchor. */
+export function sessionBounds(anchor: Electron.Point, area: Electron.Rectangle, size: CompanionSessionSize): Electron.Rectangle {
+  const width = Math.min(SESSION_SIZES[size].width, area.width);
+  const height = Math.min(SESSION_SIZES[size].height, area.height);
+  const x = Math.max(area.x, Math.min(Math.round(anchor.x) + COMPANION_SIZE, area.x + area.width) - width);
+  const y = Math.max(area.y, Math.min(Math.round(anchor.y) + COMPANION_SIZE, area.y + area.height) - height);
+  return { x, y, width, height };
+}
 
 /** One card sits to the left of the pet; two share the extra width equally. */
 function stageLeft(width: number, cards: number) {
