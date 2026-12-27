@@ -4,6 +4,7 @@ import type * as CompanionRuntime from './companion.ts';
 import { projectFolder, startWeb, webCipher } from './web.ts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -42,7 +43,7 @@ import { registerBrowser, withdrawEndpoint } from './nativeBrowser.ts';
 import type { BrowserActionRequest } from '../shared/browser.ts';
 import { OrbitBridge, type OrbitHost } from './orbitBridge.ts';
 import { adoptDataFolder, dropWebuiModels } from './migrate.ts';
-import { readImage } from './image.ts';
+import { imageExtension, readImage } from './image.ts';
 import { openLocalPath } from './localPath.ts';
 import { clampReportMinutes, clampTokenCheck, clampWorkers } from '../shared/limits.ts';
 import { listMcp, type McpFiles, projectMcpFile, removeMcp, saveMcp, setMcpEnabled, userMcpFile } from './mcp.ts';
@@ -1472,12 +1473,17 @@ function applyOrbit() {
   orbit.start().catch((error: Error) => appendLog(store.folder, `Orbit cannot connect: ${error.message}`));
 }
 
+function desktopSender(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) {
+  if (event.sender !== window?.webContents || event.senderFrame !== event.sender.mainFrame) return;
+  if (event.senderFrame.url.split(/[?#]/)[0] === pathToFileURL(PAGE).href) return window;
+}
+
 function trustDesktop(event: Electron.IpcMainInvokeEvent) {
-  if (event.sender !== window?.webContents || event.senderFrame?.url.split(/[?#]/)[0] !== pathToFileURL(PAGE).href) throw new Error('Unknown sender');
+  if (!desktopSender(event)) throw new Error('Unknown sender');
 }
 
 function registerDesktop() {
-  const { ipcMain, screen, desktopCapturer } = desktop();
+  const { ipcMain, screen, desktopCapturer, Menu, dialog } = desktop();
   ipcMain.handle('call', (event, method: string, args: unknown[]) => {
     trustDesktop(event);
     return dispatch(handlers, method, args);
@@ -1504,6 +1510,36 @@ function registerDesktop() {
       if (action !== 'on' && action !== 'off') store.save();
     }
     return { ...browser.status(), error: browserError };
+  });
+
+  ipcMain.on('imageMenu', (event, src: string, x: number, y: number) => {
+    const owner = desktopSender(event);
+    if (!owner || typeof src !== 'string' || !Number.isFinite(x) || !Number.isFinite(y)) return;
+    const extension = imageExtension(src);
+    if (!extension) return;
+    const zoom = event.sender.getZoomFactor();
+    const left = Math.floor(x * zoom);
+    const top = Math.floor(y * zoom);
+    const [width, height] = owner.getContentSize();
+    if (left < 0 || top < 0 || left >= width || top >= height) return;
+
+    Menu.buildFromTemplate([
+      {
+        label: 'Save image as…',
+        click: async () => {
+          try {
+            const { canceled, filePath } = await dialog.showSaveDialog(owner, {
+              defaultPath: `image.${extension}`,
+              filters: [{ name: `${extension.toUpperCase()} image`, extensions: [extension] }],
+            });
+            if (!canceled) await writeFile(filePath, src.slice(src.indexOf(',') + 1), 'base64');
+          } catch (error) {
+            dialog.showErrorBox('Arkride cannot save the image', (error as Error).message);
+          }
+        },
+      },
+      { label: 'Copy image', click: () => event.sender.copyImageAt(left, top) },
+    ]).popup({ window: owner });
   });
 
   // Not one of the handlers, so the paired browser cannot call it.

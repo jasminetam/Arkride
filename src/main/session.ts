@@ -63,6 +63,8 @@ export interface SessionRecord extends Assignment {
   projectId: string;
   title: string;
   updatedAt: number;
+  /** null means no completed reply; older records without this field may have a completed progress report. */
+  completedAt?: number | null;
   sessionFile?: string;
   /** The copy an isolated session works in. */
   workspace?: Workspace;
@@ -336,6 +338,7 @@ export class Session {
   #agents = new Map<string, Agent>();
   #state: SessionState = { todos: [], requests: [], queued: [], removed: [], git: null };
   #finishedReply = false;
+  #overflow: 'pending' | 'handoff' | 'resuming' | 'attempted' | undefined;
   #gitRunning = false;
   #gitAgain = false;
   #loaded: Promise<void> | null = null;
@@ -487,8 +490,10 @@ export class Session {
     this.#schedule();
     if (next.status === before.status) return;
     if (next.id === 'main' && isActive(next.status) !== isActive(before.status)) {
-      if (isActive(next.status)) this.#finishedReply = false;
-      else if (!next.rateLimited) finishWork(this.record, agent.transcript.items);
+      if (isActive(next.status)) {
+        this.#finishedReply = false;
+        this.record.completedAt = null;
+      } else if (!next.rateLimited) finishWork(this.record, agent.transcript.items);
       this.#reportsHalted = false;
       this.timeReports();
     }
@@ -833,6 +838,7 @@ export class Session {
       contextPercent: stats.contextUsage?.percent ?? undefined,
       contextWindow: stats.contextUsage?.contextWindow ?? this.#main.meta.contextWindow,
     });
+    return stats.contextUsage?.percent;
   }
 
   #exited(error: Error) {
@@ -901,6 +907,7 @@ export class Session {
   takeOver(text = '') {
     if (SIDE_QUESTION.test(text)) return;
     this.#interruptions++;
+    this.#overflow = undefined;
     this.#endRun(new Error('You took over the session'));
   }
 
@@ -953,6 +960,7 @@ export class Session {
     if (!record.title) record.title = text.split('\n', 1)[0]!.slice(0, 80);
     record.updatedAt = Date.now();
     const wasActive = isActive(this.status);
+    if (!wasActive) this.#overflow = undefined;
     clearTimeout(this.#idleTimer);
     this.#update(this.#main, { status: 'running', activity: this.#omp ? 'Thinking' : 'Starting omp' });
     // Sent before the stopped run has ended: it is timed again, from the same start.
@@ -1001,6 +1009,7 @@ export class Session {
     this.timeReports();
     // The next message names the new conversation: the model takes the first one it sees for the title.
     this.record.title = '';
+    this.record.completedAt = null;
     delete this.record.suggestions;
     delete this.record.summary;
     // Clearing the transcript does not undo edits or resolve unfinished work.
@@ -1185,6 +1194,7 @@ export class Session {
       projectId,
       title: title && `Fork of ${title}`,
       updatedAt: Date.now(),
+      completedAt: null,
       planner,
       workers,
       workersOff,
@@ -1249,6 +1259,7 @@ export class Session {
 
   /** Stops the orchestrator's turn. Workers keep running until they are stopped themselves. */
   async abort() {
+    const recovering = this.#overflow === 'handoff' || this.#overflow === 'pending' || this.#overflow === 'resuming';
     this.takeOver();
     const outage = this.#outage;
     this.#reportsHalted = true;
@@ -1258,9 +1269,9 @@ export class Session {
     this.#update(this.#main, { rateLimited: false });
     // An omp that is still starting has no run yet: it is not started at all.
     if (!this.#cancelLaunch()) await this.#omp?.request({ type: 'abort' });
-    if (!outage) return;
+    if (!outage && !recovering) return;
     // omp may have no run left whose end would say so.
-    if (outage.at) this.#main.transcript.notice('info', 'Stopped waiting for the usage to reset.');
+    if (outage?.at) this.#main.transcript.notice('info', 'Stopped waiting for the usage to reset.');
     this.#update(this.#main, { status: 'idle' });
     this.#stopWhenIdle();
   }
@@ -1300,6 +1311,7 @@ export class Session {
 
   async stop() {
     this.#interruptions++;
+    this.#overflow = undefined;
     this.#endRun(new Error('The session was closed'));
     this.#cancelLaunch();
     this.#stopping = true;
@@ -1312,6 +1324,39 @@ export class Session {
     await Promise.all([this.#omp?.stop(), this.#cancelled]);
   }
 
+  async #recoverContext(omp: OmpClient) {
+    const since = this.#interruptions;
+    this.#overflow = 'handoff';
+    const current = () => omp === this.#omp && since === this.#interruptions && this.#overflow === 'handoff';
+    this.#update(this.#main, { status: 'running', activity: 'Trimming a full context' });
+    try {
+      // A handoff needs output space too. Leave a quarter window for estimation error and the next reply.
+      let percent: number | null | undefined;
+      for (const message of ['/shake', '/shake thinking']) {
+        const reply = await omp.request<{ agentInvoked?: boolean }>({ type: 'prompt', message });
+        if (!current()) return;
+        if (reply?.agentInvoked !== false) throw new Error('omp did not confirm the context trim');
+        percent = await this.#refreshStats();
+        if (!current()) return;
+        if (percent != null && percent <= 75) break;
+      }
+      if (percent == null || percent > 75) {
+        this.#update(this.#main, { activity: 'Handing off a full context' });
+        await omp.request({ type: 'handoff' });
+        if (!current()) return;
+      }
+      this.#overflow = 'resuming';
+      void this.#refreshState().catch(() => {}); // The exit handler reports a lost process.
+      await omp.request({ type: 'resume' });
+    } catch (error) {
+      if (omp !== this.#omp || since !== this.#interruptions) return;
+      this.#overflow = 'attempted';
+      this.#main.transcript.notice('error', (error as Error).message);
+      this.#update(this.#main, { status: 'failed' });
+      this.#settled();
+    }
+  }
+
   #frame(frame: Frame) {
     switch (frame.type) {
       case 'prompt_result':
@@ -1320,6 +1365,14 @@ export class Session {
           this.#main.transcript.settle();
           this.#showWait();
         } else if (frame.status === 'error') {
+          if (this.#overflow) this.#overflow = 'attempted';
+          const overflow = /context_length_exceeded|maximum context length|handoff input does not fit/i.test(frame.error?.message ?? '');
+          if (overflow && this.#omp && isActive(this.status) && !this.#reportsHalted && !this.#stopping && !this.#overflow) {
+            this.#finishedReply = false;
+            this.#overflow = 'pending';
+            if (frame.sessionSettled) void this.#recoverContext(this.#omp);
+            return;
+          }
           this.#main.transcript.notice('error', frame.error?.message ?? 'The prompt failed');
           this.#update(this.#main, { status: 'failed' });
           // Before the agent ran, no `session_settled` follows. After a usage limit one does, and it may be waited out.
@@ -1336,6 +1389,8 @@ export class Session {
         }
         return;
       case 'session_settled':
+        if (this.#overflow === 'handoff' || this.#overflow === 'resuming') return;
+        if (this.#overflow === 'pending' && this.#omp) return void this.#recoverContext(this.#omp);
         for (const pending of this.#switches.values()) {
           if (pending.steered || pending.started) continue;
           pending.timers.push(setTimeout(() => pending.end(new Error('The orchestrator did not wake the worker')), WAKE_GRACE_MS));
@@ -1424,9 +1479,10 @@ export class Session {
     // Going idle resets the stop flag. A stopped or exhausted run did not complete.
     const { startedAt, rateLimited } = this.#main.meta;
     const completed = isActive(this.status) && !this.#reportsHalted && !this.#stopping && !rateLimited;
+    this.record.updatedAt = Date.now();
+    this.record.completedAt = completed && answered ? this.record.updatedAt : null;
     if (completed && answered) this.#host.pet?.(this, 'main', 'complete');
     if (isActive(this.status)) this.#update(this.#main, { status: 'idle' });
-    this.record.updatedAt = Date.now();
     const { reports } = this.record;
     const latest = reports?.at(-1);
     if (completed && reports && latest && latest.startedAt === startedAt) {
@@ -1549,6 +1605,8 @@ export class Session {
         void this.#pickUp();
         break;
       case 'agent_start':
+        if (this.#overflow === 'resuming' || this.#overflow === 'handoff') this.#overflow = 'attempted';
+        else if (this.#overflow === 'pending') this.#overflow = undefined;
         if (!this.record.pendingWork) {
           this.record.pendingWork = [];
           this.#host.changed();

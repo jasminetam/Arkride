@@ -294,19 +294,26 @@ export function Composer(props: ComposerProps) {
         )}
         {(images.length > 0 || files.length > 0 || attached.length > 0 || search) && (
           <div className="attachments">
-            {images.map((image, position) => (
-              <div key={position} className="attachment">
-                {image.data && <img src={`data:${image.mimeType};base64,${image.data}`} alt={`Image ${position + 1}`} />}
-                <button
-                  className="icon-button"
-                  aria-label={`Remove image ${position + 1}`}
-                  title="Remove"
-                  onClick={() => editDraft(draftKey, draft => ({ images: draft.images.filter((_, other) => other !== position), walk: null }))}
-                >
-                  <Icon name="close" />
-                </button>
-              </div>
-            ))}
+            {images.map((image, position) => {
+              const preview = image.data && { src: `data:${image.mimeType};base64,${image.data}`, alt: `Image ${position + 1}` };
+              return (
+                <div key={position} className="attachment">
+                  {preview && (
+                    <button type="button" className="attachment-preview" aria-label={`Preview image ${position + 1}`} onClick={() => set({ enlarged: preview })}>
+                      <img src={preview.src} alt={preview.alt} />
+                    </button>
+                  )}
+                  <button
+                    className="icon-button"
+                    aria-label={`Remove image ${position + 1}`}
+                    title="Remove"
+                    onClick={() => editDraft(draftKey, draft => ({ images: draft.images.filter((_, other) => other !== position), walk: null }))}
+                  >
+                    <Icon name="close" />
+                  </button>
+                </div>
+              );
+            })}
             {files.map((file, position) => (
               <div key={position} className="chip" title={file.path ?? file.name}>
                 <Icon name="file" />
