@@ -81,6 +81,14 @@ One sentence names a change everywhere: the commit, the pull request title and t
 
 A maintainer reviews every pull request. CI must pass. Expect questions about scope, failure cases and tests; answer them or push a change.
 
+## Dependency updates
+
+Maintainers review Dependabot pull requests and security alerts weekly. Dependabot checks npm, GitHub Actions and Docker base images. Check separately for updates to tools downloaded by scripts, including omp and Gitleaks. Review upstream changes, lockfile changes and new install scripts. Keep Actions pinned to full commit hashes.
+
+If a vulnerability is actively exploited or rated high or critical, assign a maintainer immediately. Do not wait for the weekly review. Check exposure, patch and release promptly, or mitigate and record who will revisit it and when. Keep sensitive details private as described in [SECURITY.md](SECURITY.md).
+
+Before merging, run `npm ci`, `npm audit --audit-level=high`, `npm run verify` and `npm run build`. Include development dependencies: they contain Electron and libraries shipped with Arkride. Exercise the affected feature, rebuild the image for Docker changes and check the affected workflow for Actions changes. Record the results in the pull request.
+
 ## If you committed a secret
 
 1. **Revoke or rotate it first.** A pushed secret must be treated as public, even if you remove it right away.
@@ -96,3 +104,33 @@ For maintainers.
 3. The release workflow checks the tag, runs `npm run verify`, builds the Windows and macOS installers and publishes a release with them, `SHA256SUMS` and generated notes. Nothing tests the installers first, so try the change in your own build before you tag.
 
 The release notes are the changelog, so there is no CHANGELOG file.
+
+### Trusted distribution
+
+**Current releases do not meet this policy.** Windows builds are unsigned. macOS builds use an ad hoc signature, not a Developer ID, and are not notarized. The [release workflow](.github/workflows/release.yml) computes `SHA256SUMS` from the installers downloaded from the same run. This unsigned list can detect corruption, but it cannot prove who built the files. The workflow does not enforce the checks below.
+
+For trusted distribution, the release maintainer must verify the reviewed tag, commit and build run. Sign and timestamp the Windows setup and portable executables with the approved Authenticode certificate. On macOS, use Developer ID Application signing and the hardened runtime. Notarize and staple the app before archiving it, and sign, notarize and staple each disk image.
+
+Generate `SHA256SUMS` from the final files after signing and stapling. Publish a detached signature (`SHA256SUMS.asc`) from the release maintainer alongside it, and record the tag, commit and build run in the release notes. Confirm the signing key fingerprint, Windows publisher and Apple Team ID independently of the download.
+
+Verify the manifest with `gpg --verify SHA256SUMS.asc SHA256SUMS`. Compare each file's SHA-256 with its exact filename in the verified manifest. Check both Windows executables in PowerShell, replacing `VERSION` with the release number:
+
+```powershell
+Get-FileHash .\Arkride-*-VERSION.exe -Algorithm SHA256
+Get-AuthenticodeSignature .\Arkride-*-VERSION.exe | Format-List Path,Status,SignerCertificate,TimeStamperCertificate
+```
+
+Require `Valid`, the expected publisher and a timestamp. On macOS, check each architecture. Run the app checks on both the mounted and unzipped app, substituting the actual paths:
+
+```sh
+shasum -a 256 Arkride-VERSION-ARCH.dmg Arkride-VERSION-ARCH.zip
+codesign --verify --verbose=2 Arkride-VERSION-ARCH.dmg
+codesign -dv --verbose=4 Arkride-VERSION-ARCH.dmg
+xcrun stapler validate Arkride-VERSION-ARCH.dmg
+codesign --verify --deep --strict --verbose=2 Arkride.app
+codesign -dv --verbose=4 Arkride.app
+xcrun stapler validate Arkride.app
+spctl --assess --type execute --verbose=4 Arkride.app
+```
+
+**Stop if any signature, identity, notarization or checksum is missing, invalid or unexpected.** Do not distribute or install those files as trusted builds.

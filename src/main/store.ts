@@ -35,7 +35,7 @@ const EMPTY: Saved = {
     progressReportMinutes: 0,
     showProgressBars: true,
     desktopNotifications: true,
-    defaults: { planner: { model: '', thinking: '' }, workers: [], approval: 'yolo' },
+    defaults: { planner: { model: '', thinking: '' }, workers: [], workersOff: true, approval: 'always-ask' },
     webui: { url: '', model: '', toolIds: [], knowledgeIds: [], webSearch: false, approval: 'ask' },
   },
   webuiKey: '',
