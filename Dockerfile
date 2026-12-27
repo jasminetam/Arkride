@@ -1,4 +1,4 @@
-FROM node:24-bookworm-slim AS build
+FROM node:26-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 # No Electron download or desktop packaging for the web build.
@@ -6,7 +6,7 @@ RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY . .
 RUN npm run build:web
 
-FROM node:24-bookworm-slim
+FROM node:26-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git openssh-client openssl gosu tini \
     && rm -rf /var/lib/apt/lists/* \
     && curl -fsSL https://omp.sh/install -o /tmp/install-omp \
