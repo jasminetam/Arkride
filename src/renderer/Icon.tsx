@@ -48,6 +48,7 @@ const PATHS = {
   archive: 'M3 6.5v7h10v-7M6.5 9h3',
   close: 'M4 4l8 8M12 4l-8 8',
   chevron: 'M6 4l4 4-4 4',
+  collapse: 'M4 2l4 4 4-4M4 14l4-4 4 4',
   back: 'M10 4L6 8l4 4',
   undo: 'M6 3L3 6l3 3M3 6h6.5a3.5 3.5 0 0 1 0 7H7',
   send: 'M8 13V3.5M4 7.5l4-4 4 4',
