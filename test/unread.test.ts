@@ -3,6 +3,7 @@ import test from 'node:test';
 import type { AppSnapshot, Status } from '../src/shared/types.ts';
 
 const stored = new Map<string, string>([['unread', '["gone"]']]);
+const calls: unknown[][] = [];
 let onVisibility = () => {};
 let push: (message: unknown) => void = () => {};
 const page = { hidden: false, addEventListener: (_: string, listener: () => void) => void (onVisibility = listener) };
@@ -21,12 +22,16 @@ Object.assign(globalThis, {
     arkride: {
       onPush: (listener: typeof push) => void (push = listener),
       // Everything but the first snapshot stays pending.
-      call: (method: string) => (method === 'snapshot' ? Promise.resolve(snapshot({ a: 'running', b: 'running', old: 'completed' })) : new Promise(() => {})),
+      call: (method: string, ...args: unknown[]) => {
+        calls.push([method, ...args]);
+        return method === 'snapshot' ? Promise.resolve(snapshot({ a: 'running', b: 'running', old: 'completed' })) : new Promise(() => {});
+      },
     },
   },
 });
 // Dynamic: the store reads these globals as it loads.
-const { collapseProjects, openSession, start, toggleFold } = await import('../src/renderer/store.ts');
+const { collapseProjects, openSession, openShortcut, set, start, toggleFold } = await import('../src/renderer/store.ts');
+const { views } = await import('../src/renderer/chatMemory.ts');
 
 const unread = () => JSON.parse(stored.get('unread')!) as string[];
 const app = (statuses: Record<string, Status>) => push({ type: 'app', app: snapshot(statuses) });
@@ -54,6 +59,22 @@ test('a session finishing out of sight is unread until it is seen', async () => 
 
   app({ a: 'idle', b: 'running' });
   assert.deepEqual(unread(), [], 'at work again');
+});
+
+test('a sidebar shortcut leaves the open session in place, showing what it asks', () => {
+  const shortcut = (id: string, needsInput = false) => openShortcut({ id, needsInput } as Parameters<typeof openShortcut>[0]);
+  void openSession('a');
+  set({ layout: 'workers' });
+  calls.length = 0;
+
+  shortcut('a');
+  assert.equal(views.get('a')!.layout, 'workers');
+  shortcut('a', true);
+  assert.equal(views.get('a')!.layout, 'split');
+  assert.deepEqual(calls, [], 'not reopened');
+
+  shortcut('b');
+  assert.deepEqual(calls, [['openSession', 'b']]);
 });
 
 test('collapsing projects preserves group folds and lets each project reopen independently', () => {
