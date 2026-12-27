@@ -58,7 +58,11 @@ export function parseArgs(input: unknown): BrowserToolArgs {
     } else if (selector != null) args.selector = nonempty(selector, 'selector');
     else if (targeted) throw new Error(`${action} needs ref or selector`);
   }
-  if (frame != null && (pointed || targeted || action === 'read' || action === 'inspect' || action === 'wait')) {
+  if (typeof frame === 'string' && frame.startsWith('frame:')) {
+    if (!/^frame:[1-9]\d*$/.test(frame) || !Number.isSafeInteger(Number(frame.slice(6)))) throw new Error('Use a frame:<id> from frames');
+    if (!(targeted && action !== 'select') && action !== 'read' && action !== 'inspect' && action !== 'wait') throw new Error(`${action} cannot target a frame ID`);
+    args.frame = frame;
+  } else if (frame != null && (pointed || targeted || action === 'read' || action === 'inspect' || action === 'wait')) {
     if ((pointed || action === 'select') && !args.selector) throw new Error('Use frame with selector, or a ref alone');
     args.frame = nonempty(frame, 'frame');
   }
@@ -72,6 +76,7 @@ export function parseArgs(input: unknown): BrowserToolArgs {
       throw new Error(`${action} needs ref, selector or x and y`);
     }
   }
+  if ((action === 'wait' || action === 'waitForDownload') && data.timeout != null) args.timeout = integer(data.timeout, 'timeout', 1, 15000);
   switch (args.action) {
     case 'inspect': {
       const field = INSPECT_FIELDS.find(item => item === (data.field ?? 'text'));
@@ -89,7 +94,6 @@ export function parseArgs(input: unknown): BrowserToolArgs {
       } else if (data.state != null) throw new Error('state requires a target');
       else if (text != null) args.text = nonempty(text, 'text');
       else args.url = nonempty(url, 'url');
-      if (data.timeout != null) args.timeout = integer(data.timeout, 'timeout', 1, 15000);
       break;
     }
     case 'screenshot':

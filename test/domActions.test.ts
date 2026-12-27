@@ -54,11 +54,6 @@ test('frame selection keeps refs scoped, distinguishes hidden from detached, and
   child.defaultView.frameElement.isConnected = false;
   assert.equal(dom({ action: 'wait', ref, state: 'detached' }), 'Target is detached.');
   assert.throws(() => dom({ action: 'inspect', frame: 'other' }), /cross-origin/);
-  const listed: { accessible: boolean }[] = JSON.parse(dom({ action: 'frames' })!);
-  assert.deepEqual(
-    listed.map(item => item.accessible),
-    [true, false],
-  );
 });
 
 test('pushState only permits same-origin history changes', t => {

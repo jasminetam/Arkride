@@ -17,6 +17,28 @@ test('DOM actions keep the intended frame and reject ambiguous targets', () => {
   assert.throws(() => parseArgs({ action: 'pushState', url: 'javascript:void(0)' }), /url/);
 });
 
+test('frame IDs target only frame-aware actions and never fall back to the top page', () => {
+  const frame = 'frame:42';
+  for (const action of ['focus', 'check', 'uncheck', 'highlight', 'scrollIntoView', 'fill']) {
+    const args = { action, frame, ref: 'e2', ...(action === 'fill' ? { text: '' } : {}) };
+    assert.deepEqual(parseArgs(args), args);
+  }
+  assert.equal(parseArgs({ action: 'read', frame }).frame, frame);
+  assert.equal(parseArgs({ action: 'inspect', frame, selector: 'main' }).frame, frame);
+  assert.equal(parseArgs({ action: 'wait', frame, text: 'Ready' }).frame, frame);
+  for (const invalid of ['frame:', 'frame:0', 'frame:-1', 'frame:1.5', 'frame:9007199254740992']) assert.throws(() => parseArgs({ action: 'read', frame: invalid }), /frame/);
+  for (const action of ['click', 'select', 'screenshot', 'pdf', 'navigate']) assert.throws(() => parseArgs({ action, frame, selector: 'button', text: 'A' }), /frame/);
+});
+
+test('download waits are bounded and exports cannot take a caller-supplied destination', () => {
+  const wait = { action: 'waitForDownload', tabId: 21, timeout: 15000 };
+  assert.deepEqual(parseArgs(wait), wait);
+  for (const timeout of [0, 1.5, 15001, '100']) assert.throws(() => parseArgs({ ...wait, timeout }), /timeout/);
+  for (const action of ['pdf', 'profileStart', 'profileStop', 'traceStart', 'traceStop', 'harStart', 'harStop', 'downloads']) {
+    assert.deepEqual(parseArgs({ action, tabId: 21, path: 'private.txt', url: 'https://example.test', timeout: 20 }), { action, tabId: 21 });
+  }
+});
+
 test('inspection only passes an attribute name for attr', () => {
   assert.deepEqual(parseArgs({ action: 'inspect', name: 'ignored' }), { action: 'inspect', field: 'text' });
   const attr = { action: 'inspect', selector: 'a', field: 'attr', name: 'href' };

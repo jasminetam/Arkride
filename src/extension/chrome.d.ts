@@ -88,11 +88,11 @@ declare namespace chrome {
 
   export namespace scripting {
     function executeScript<Args extends unknown[], Result>(injection: {
-      target: { tabId: number };
+      target: { tabId: number; allFrames?: boolean; documentIds?: string[] };
       injectImmediately?: boolean;
       func: (...args: Args) => Result;
       args?: Args;
-    }): Promise<{ result?: Awaited<Result> | null }[]>;
+    }): Promise<{ frameId: number; documentId: string; result?: Awaited<Result> | null }[]>;
   }
 
   namespace _debugger {

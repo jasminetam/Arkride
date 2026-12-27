@@ -2,11 +2,13 @@ import type { BrowserToolArgs, BrowserToolContent } from '../shared/browser.ts';
 import { browserActionLabel, type BrowserActivity } from '../shared/browserActivity.ts';
 import { checkPage, controllable, parseArgs } from './args.ts';
 import { diagnostics, forgetDiagnostics, recordDiagnostic } from './browserDiagnostics.ts';
+import { crossFrameAction } from './crossFrame.ts';
 import { domAction } from './domActions.ts';
 import { HeldInput } from './heldInput.ts';
 import { installPage, type PageApi, type Spot } from './page.ts';
 import { pageMetrics, pageVitals, screenshotClip, webmcpList } from './pageMeasurements.ts';
 import { ToolQueue } from './queue.ts';
+import { TabCapture } from './tabCapture.ts';
 import { openGroupedTab } from './tabGroups.ts';
 import { localId, publicId } from './tabIds.ts';
 
@@ -18,6 +20,7 @@ const listeners = new Set<() => void>();
 /** Tabs this page attached the debugger to, with the timer that detaches it. */
 const attached = new Map<number, number>();
 const inputs = new Map<number, HeldInput>();
+const captures = new Map<number, TabCapture>();
 /** The dialogs that hold up their page, as told to the agent. Seen while the debugger is attached. */
 const dialogs = new Map<number, string>();
 const dialogListeners = new Set<(tabId: number) => void>();
@@ -127,8 +130,7 @@ export async function init() {
   chrome.debugger.onDetach.addListener(({ tabId }, reason) => {
     if (tabId === undefined) return;
     dialogs.delete(tabId);
-    inputs.delete(tabId);
-    forgetDiagnostics(tabId);
+    forgetAttachment(tabId);
     if (!attached.has(tabId)) return;
     clearTimeout(attached.get(tabId));
     attached.delete(tabId);
@@ -140,6 +142,7 @@ export async function init() {
     if (tabId === undefined) return;
     if (method === 'Page.javascriptDialogClosed') dialogs.delete(tabId);
     recordDiagnostic(tabId, method, params);
+    if (params) captures.get(tabId)?.event(method, params);
     if (method !== 'Page.javascriptDialogOpening') return;
     const { type, message } = params as { type: string; message: string };
     dialogs.set(tabId, `a dialog (${type}): ${JSON.stringify(oneLine(message).slice(0, 1000))}`);
@@ -186,7 +189,7 @@ function disconnect(reason: string) {
   queue.clear(reason);
   clearActivity();
   for (const tabId of attached.keys()) detach(tabId);
-  for (const tabId of pointed) void page(tabId, 'removeCursor').catch(() => {}); // The tab may be gone.
+  for (const tabId of pointed) void cursors(tabId, null).catch(() => {}); // The tab may be gone.
   pointed.clear();
 }
 
@@ -198,13 +201,19 @@ function releaseInput(tabId: number) {
   });
 }
 
+function forgetAttachment(tabId: number) {
+  inputs.delete(tabId);
+  forgetDiagnostics(tabId);
+  captures.get(tabId)?.detach(tabId);
+  captures.delete(tabId);
+}
+
 function detach(tabId: number) {
   clearTimeout(attached.get(tabId));
   attached.delete(tabId);
   dialogs.delete(tabId);
   releaseInput(tabId);
-  inputs.delete(tabId);
-  forgetDiagnostics(tabId);
+  forgetAttachment(tabId);
   void chrome.debugger.detach({ tabId }).catch(() => {}); // Already gone with its tab.
 }
 
@@ -226,6 +235,7 @@ async function attach(tabId: number, signal: AbortSignal) {
   }
   attached.set(tabId, self.setTimeout(detachIdle, IDLE, tabId));
   if (!inputs.has(tabId)) inputs.set(tabId, new HeldInput());
+  if (!captures.has(tabId)) captures.set(tabId, new TabCapture());
   if (signal.aborted) detach(tabId);
   signal.throwIfAborted();
   if (fresh) {
@@ -399,17 +409,29 @@ async function measure<Args extends unknown[], Result>(tabId: number, func: (...
   return frame.result;
 }
 
+function cursors(tabId: number, shown: boolean | null) {
+  return chrome.scripting.executeScript({
+    target: { tabId, allFrames: true },
+    injectImmediately: true,
+    func: (visible: boolean | null) => {
+      if (visible === null) globalThis.arkridePage?.removeCursor();
+      else globalThis.arkridePage?.showCursor(visible);
+    },
+    args: [shown],
+  });
+}
+
 async function screenshot(tabId: number, args: BrowserToolArgs, signal: AbortSignal): Promise<BrowserToolContent[]> {
   const { clip, error } = await measure(tabId, screenshotClip, !!args.fullPage, args.selector ?? null);
   if (!clip) throw new Error(error);
   const { format = 'png', quality } = args;
-  await page(tabId, 'showCursor', false);
+  await answered(tabId, cursors(tabId, false));
   try {
     const params = { format, clip, captureBeyondViewport: true, ...(quality === undefined ? {} : { quality }) };
     const { data } = (await send(tabId, 'Page.captureScreenshot', params, signal)) as { data: string };
     return [{ type: 'image', data, mimeType: `image/${format}` }];
   } finally {
-    await page(tabId, 'showCursor', true);
+    await answered(tabId, cursors(tabId, true));
   }
 }
 
@@ -469,12 +491,13 @@ async function act(args: BrowserToolArgs, signal: AbortSignal): Promise<BrowserT
   if (action === 'dialogInfo') return text(dialogs.get(tabId) ?? 'No dialog observed by Arkride in this tab.');
   if (action !== 'dialog' && dialogs.has(tabId)) throw new Error(`The page shows ${dialogs.get(tabId)}. Answer it with the dialog action first.`);
   try {
+    if (['check', 'uncheck', 'fill', 'focus'].includes(action)) pointed.add(tabId);
+    if (action === 'frames' || args.frame?.startsWith('frame:')) return text(await crossFrameAction(tabId, args, signal));
     if (action === 'read') return text(args.frame ? await page(tabId, 'read', args.frame) : await page(tabId, 'read'));
     if (action === 'metrics') return text(JSON.stringify(await measure(tabId, pageMetrics)));
     if (action === 'vitals') return text(JSON.stringify(await measure(tabId, pageVitals)));
     if (action === 'webmcpList') return text(JSON.stringify(await measure(tabId, webmcpList)));
-    if (['inspect', 'wait', 'frames', 'focus', 'check', 'uncheck', 'highlight', 'scrollIntoView', 'pushState', 'fill'].includes(action)) {
-      if (['check', 'uncheck', 'fill', 'focus'].includes(action)) pointed.add(tabId);
+    if (['inspect', 'wait', 'focus', 'check', 'uncheck', 'highlight', 'scrollIntoView', 'pushState', 'fill'].includes(action)) {
       return text(await domAction(tabId, args, signal));
     }
     if (args.selector && action !== 'screenshot') {
@@ -505,6 +528,10 @@ async function operate(tabId: number, args: BrowserToolArgs, signal: AbortSignal
     signal.throwIfAborted();
   }
   if (action === 'screenshot') return screenshot(tabId, args, signal);
+  if (['pdf', 'profileStart', 'profileStop', 'traceStart', 'traceStop', 'harStart', 'harStop', 'downloads', 'waitForDownload'].includes(action)) {
+    const capture = captures.get(tabId)!;
+    return text(await capture.run(tabId, args, signal, (method, params = {}) => send(tabId, method, params, signal)));
+  }
   if (['console', 'errors', 'clearConsole', 'requests', 'clearRequests'].includes(action)) {
     return text(await diagnostics(tabId, action, method => send(tabId, method, {}, signal)));
   }

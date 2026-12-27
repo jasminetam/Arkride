@@ -302,10 +302,14 @@ export const BROWSER_TOOL = {
 - List and open use the selected profile; explicit tabIds stay with their original browser session.
 - A message can name the tabs the user attached, with their tabIds: those are what it is about, so use them without \`list\`.
 - Otherwise \`list\` first. It marks the tab the user is looking at, which is what "this page" means.
-- \`read\` returns page text and interactive refs. Target by \`ref\` or CSS \`selector\`; for pointer actions you can instead use viewport CSS pixels x,y from a screenshot. Read again after changes. Use \`frames\` to find a same-origin frame, then pass \`frame\` with read or a selector.
+- \`read\` returns page text and interactive refs. Target by \`ref\` or CSS \`selector\`; for pointer actions you can instead use viewport CSS pixels x,y from a screenshot. Read again after changes.
+- Use \`frames\` after navigation. Pass \`frame:<id>\` from that list for read, inspect, wait, focus, check, uncheck, highlight, scrollIntoView or fill only, using that frame's refs or selectors. For same-origin frames you can also use a frame selector, name or URL.
 - \`inspect\` reads a field of the target or page body. \`wait\` takes one condition: target state (default visible), text substring or URL substring. Use \`focus\`, \`check\`, \`uncheck\`, \`highlight\`, \`scrollIntoView\` or \`fill\` on a target; fill replaces its contents.
 - \`screenshot\` captures the viewport, fullPage or one top-level selector. \`devices\` lists viewport presets; \`emulate\` with width and height, then restore with reset:true.
 - \`metrics\` and \`vitals\` report layout and performance. Read \`console\`, \`errors\` or \`requests\` before reproducing a problem to start capture. \`clearConsole\` and \`clearRequests\` clear captured records. \`webmcpList\` lists page tools only.
+- \`pdf\` exports the page. Pair \`profileStart\`/\`profileStop\` for CPU samples, \`traceStart\`/\`traceStop\` for the tab performance timeline or \`harStart\`/\`harStop\` for a redacted network log. Stop before detaching, and stop traces before navigating. PDF and stop actions return temporary local paths (32 MiB per export). Treat files as sensitive.
+- If Chrome's debugger lacks \`Profiler\`, CPU profiling requires the page to opt into JS Self-Profiling via the \`Document-Policy: js-profiling\` response header.
+- Call \`downloads\` before triggering a download in the tab. It lists only downloads observed since attachment. \`waitForDownload\` returns the oldest unreported completion or cancellation, including one already observed.
 - \`click\` defaults to one left click. Set \`button\` to left, right or middle and \`count\` to 1, 2 or 3 as needed. For \`drag\`, start at a ref or x,y and end at \`toX\`,\`toY\` in viewport CSS pixels.
 - \`scroll\` with \`deltaX\`, \`deltaY\` or both (positive right/down). Use \`back\` and \`forward\` for tab history.
 - Pair \`keyDown\` with \`keyUp\` and \`mouseDown\` with \`mouseUp\`. \`select\` picks a native dropdown option. Read a blocking dialog with \`dialogInfo\`; answer with \`dialog\`.
@@ -321,11 +325,11 @@ export const BROWSER_TOOL = {
       tabId: { type: 'number', description: 'A tab id from `list`.' },
       ref: { type: 'string', description: 'An element ref from the latest `read`.' },
       selector: { type: 'string', description: 'CSS selector instead of ref.' },
-      frame: { type: 'string', description: 'Same-origin frame selector, name or URL.' },
+      frame: { type: 'string', description: 'frame:<id> from frames, or a same-origin frame selector, name or URL.' },
       field: { type: 'string', enum: INSPECT_FIELDS, description: 'What to inspect (default text).' },
       name: { type: 'string', description: 'Attribute name for field attr.' },
       state: { type: 'string', enum: WAIT_STATES, description: 'Element state to wait for.' },
-      timeout: { type: 'integer', minimum: 1, maximum: 15000, description: 'Wait timeout in milliseconds (default 10000).' },
+      timeout: { type: 'integer', minimum: 1, maximum: 15000, description: 'Timeout for wait or waitForDownload in milliseconds (default 10000).' },
       fullPage: { type: 'boolean', description: 'Capture the full page instead of the viewport or selector.' },
       format: { type: 'string', enum: ['png', 'jpeg'], description: 'Screenshot format (default png).' },
       quality: { type: 'integer', minimum: 0, maximum: 100, description: 'JPEG screenshot quality.' },

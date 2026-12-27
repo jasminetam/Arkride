@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage, type Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { WebSocket, WebSocketServer } from 'ws';
 import { origin } from './nativeBrowser.ts';
+import { browserResult } from './browserExport.ts';
 import { BROWSER_MAX_REQUEST_BYTES, type BrowserToolArgs, type BrowserToolContent, type BrowserAccess, type BrowserStatus, type Endpoint, type Profile, type TabState } from '../shared/browser.ts';
 import type { Push } from '../shared/types.ts';
 const host = '127.0.0.1';
@@ -306,6 +307,7 @@ export class BrowserBridge {
     }
     const socket = worker?.socket;
     if (!socket || socket.readyState !== WebSocket.OPEN) throw new Error('Connect and select a browser profile in Settings → omp.');
+    const { action } = args;
     const id = ++this.#lastTool;
     const { promise, resolve, reject } = Promise.withResolvers<BrowserToolContent[]>();
     const cancel = (reason: string) => {
@@ -318,7 +320,7 @@ export class BrowserBridge {
     this.#tools.set(id, { socket, resolve, reject });
     send(socket, JSON.stringify({ tool: { id, args } }));
     try {
-      return await promise;
+      return browserResult(action, await promise, signal);
     } finally {
       clearTimeout(timer);
       signal.removeEventListener('abort', onAbort);

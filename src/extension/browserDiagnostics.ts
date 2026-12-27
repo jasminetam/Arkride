@@ -50,8 +50,7 @@ export function recordDiagnostic(tabId: number, method: string, params?: object)
     append(log.console, `exception at ${exceptionDetails.lineNumber + 1}:${exceptionDetails.columnNumber + 1}`);
   } else if (log.requests && method === 'Network.requestWillBeSent') {
     const { request } = params as { request: { method: string; url: string } };
-    const verb = /^(GET|POST|HEAD|PUT|PATCH|OPTIONS|DELETE)$/.test(request.method) ? request.method : 'OTHER';
-    append(log.requests, `${verb} ${originOf(request.url)}`);
+    append(log.requests, `${requestMethod(request.method)} ${originOf(request.url)}`);
   } else if (log.requests && method === 'Network.responseReceived') {
     const { response, type } = params as { type: string; response: { status: number; url: string } };
     append(log.requests, `${response.status} ${type} ${originOf(response.url)}`);
@@ -61,6 +60,10 @@ export function recordDiagnostic(tabId: number, method: string, params?: object)
   }
 }
 
-function originOf(url: string) {
+export function requestMethod(method: string) {
+  return /^(GET|POST|HEAD|PUT|PATCH|OPTIONS|DELETE)$/.test(method) ? method : 'OTHER';
+}
+
+export function originOf(url: string) {
   return /^https?:\/\//i.test(url) && URL.canParse(url) ? new URL(url).origin : '(non-web URL)';
 }

@@ -12,16 +12,17 @@ import { WebSocket } from 'ws';
 const extension = resolve('dist/extension');
 const worker = 'chrome-extension://pofolhlbhhegndbgbpmfeebplbhcepcj/background.js';
 const executable = process.env.ARKRIDE_CHROMIUM || `${process.env['ProgramFiles(x86)']}/Microsoft/Edge/Application/msedge.exe`;
-const fixture = `<!doctype html><title>Relay test</title>
+const fixture = frameOrigin => `<!doctype html><title>Relay test</title>
 <style>
 body {min-height:1200px}
 form {position:absolute;left:90px;top:90px}
 input[type=range] {position:absolute;left:90px;top:180px;width:420px;height:40px;margin:0}
 iframe {position:absolute;left:90px;top:260px;height:80px}
 </style>
-<form><input id=entry value=original><label><input type=checkbox id=agree onchange="document.querySelector('strong').hidden=!checked">Agree</label>
+<form><input id=entry value=original><label><input type=checkbox id=agree onchange="document.querySelector('strong').hidden=!checked;performance.mark('agreement')">Agree</label>
 <strong hidden>Confirmed</strong></form>
 <iframe name=details srcdoc="<p>Inside details</p>"></iframe>
+<iframe name=remote style="left:410px" src="${frameOrigin}/remote"></iframe>
 <input type=range min=0 max=100 value=0 aria-label=Position oninput="document.querySelector('output').value='Position: '+value">
 <output>Position: 0</output>`;
 
@@ -136,6 +137,11 @@ async function exercise({ attach }, origin, output) {
     const frames = JSON.parse(await run('frames', { tabId }));
     assert(frames.some(frame => frame.name === 'details' && frame.accessible));
     assert.equal(await run('inspect', { tabId, frame: 'details', selector: 'p', field: 'text' }), 'Inside details');
+    const remoteFrame = frames.find(item => item.name === 'remote');
+    assert(remoteFrame?.accessible);
+    assert.match(remoteFrame.frame, /^frame:\d+$/);
+    assert.equal(await run('inspect', { tabId, frame: remoteFrame.frame, selector: 'p', field: 'text' }), 'Second origin');
+    console.log('Cross-origin frame verified:', remoteFrame.frame);
     const metrics = JSON.parse(await run('metrics', { tabId }));
     assert(metrics.pageHeight >= 1200 && metrics.pageHeight > metrics.height);
     const image = await run('screenshot', { tabId, fullPage: true, format: 'png' });
@@ -172,6 +178,32 @@ async function exercise({ attach }, origin, output) {
     const read = await run('read', { tabId });
     assert.match(read, /Position: 100\b/);
     console.log('Position: 0 -> 100');
+
+    async function exportBytes(action, kind) {
+      const result = await run(action, { tabId });
+      const prefix = `arkride-export:${kind}:`;
+      assert(result.startsWith(prefix), `Missing ${kind} export from ${action}`);
+      const bytes = Buffer.from(result.slice(prefix.length), 'base64');
+      console.log(kind, bytes.length, 'bytes');
+      return bytes;
+    }
+    const pdf = await exportBytes('pdf', 'pdf');
+    assert.equal(pdf.toString('ascii', 0, 5), '%PDF-');
+    assert(pdf.subarray(-32).includes('%%EOF'));
+    await run('profileStart', { tabId });
+    await run('hover', agree);
+    await run('read', { tabId });
+    const profile = JSON.parse(await exportBytes('profileStop', 'cpuprofile'));
+    assert(profile.nodes.length && profile.endTime > profile.startTime);
+    await run('traceStart', { tabId });
+    await run('uncheck', agree);
+    const trace = JSON.parse(await exportBytes('traceStop', 'trace'));
+    assert(trace.traceEvents.some(event => event.name === 'mark' && Number.isFinite(event.ts)));
+    await run('harStart', { tabId });
+    await run('reload', { tabId });
+    const har = JSON.parse(await exportBytes('harStop', 'har'));
+    assert(har.log.entries.some(item => item.request.url === `${origin}/` && item.response.status === 200));
+    assert(har.log.entries.every(({ request }) => request.url === 'about:blank' || request.url === `${new URL(request.url).origin}/`));
   } finally {
     for (const tabId of opened) console.log(await run('close', { tabId }));
     await evaluate('tools.setControl(false)');
@@ -182,9 +214,14 @@ const output = await mkdtemp(join(tmpdir(), 'arkride-relay-'));
 console.log('Evidence:', output);
 const profile = join(output, 'profile');
 const data = join(output, 'data');
-const server = createServer((_, response) => response.writeHead(200, { 'Content-Type': 'text/html' }).end(fixture));
-server.listen(0, '127.0.0.1');
-await once(server, 'listening');
+async function serve(html) {
+  const server = createServer((_, response) => response.writeHead(200, { 'Content-Type': 'text/html', 'Document-Policy': 'js-profiling' }).end(html));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return { server, origin: `http://127.0.0.1:${server.address().port}` };
+}
+const remote = await serve('<!doctype html><p>Second origin</p>');
+const local = await serve(fixture(remote.origin));
 const browser = spawn(
   executable,
   [
@@ -208,7 +245,7 @@ try {
   await Promise.race([
     (async () => {
       connection = await connect(browser, signal);
-      await exercise(connection, `http://127.0.0.1:${server.address().port}`, output);
+      await exercise(connection, local.origin, output);
     })(),
     exited.then(() => {
       throw new Error('Browser exited unexpectedly');
@@ -218,7 +255,8 @@ try {
     }),
   ]);
 } finally {
-  server.close();
+  local.server.close();
+  remote.server.close();
   if (browser.pid && browser.exitCode === null && browser.signalCode === null) {
     if (connection) await connection.close();
     else browser.kill();

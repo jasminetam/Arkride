@@ -271,7 +271,7 @@ export function installPage() {
   /** Hit tests use frame-local coordinates; the visible cursor and mouse use the outer viewport. */
   function center(element: Element, box: DOMRect | null) {
     const view = element.ownerDocument.defaultView!;
-    const frame = view.frameElement as HTMLIFrameElement | null;
+    const frame = view === window ? null : (view.frameElement as HTMLIFrameElement | null);
     const bounds = frame?.getBoundingClientRect();
     const scaleX = frame && bounds ? bounds.width / frame.offsetWidth : 1;
     const scaleY = frame && bounds ? bounds.height / frame.offsetHeight : 1;
@@ -442,17 +442,6 @@ export function installPage() {
   function dom(args: BrowserToolArgs) {
     const { action, ref, selector, frame, text, url, state = 'visible' } = args;
     const doc = pageDocument(frame);
-    if (action === 'frames') {
-      const frames: string[] = [];
-      let remaining = MAX_TEXT - 2;
-      for (const item of doc.querySelectorAll('iframe')) {
-        const row = JSON.stringify({ name: short(item.name), title: short(item.title), url: short(item.src, 500), accessible: !!item.contentDocument });
-        remaining -= row.length + 1;
-        if (remaining < 0 || frames.length >= MAX_ELEMENTS) break;
-        frames.push(row);
-      }
-      return `[${frames.join(',')}]`;
-    }
     if (action === 'pushState') {
       const next = new URL(url!, doc.URL);
       if (!['http:', 'https:'].includes(next.protocol) || next.origin !== doc.location.origin) throw new Error('pushState requires a same-origin web address.');
