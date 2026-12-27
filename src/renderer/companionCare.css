@@ -1,0 +1,197 @@
+.care {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+.care-status,
+.care-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.care-status {
+  justify-content: center;
+  white-space: nowrap;
+}
+.care-status strong {
+  color: var(--crew-color);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.care-row {
+  color: var(--muted);
+  font-weight: 600;
+}
+.care-row button {
+  flex: 1;
+  justify-content: center;
+  color: var(--fg);
+  padding: 2px 0;
+  gap: 2px;
+  height: 30px;
+  font-size: 11px;
+}
+.care-field {
+  position: relative;
+  height: 98px;
+  border-radius: 9px;
+  background: linear-gradient(#202b49, #935d7a);
+  overflow: hidden;
+}
+.care-field > svg {
+  width: 100%;
+  height: 100%;
+}
+.care-field button.care-touch,
+.care-field button.care-touch:is(:hover, :active):not(:disabled) {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translateX(-50%);
+  padding: 0;
+  width: 110px;
+  height: 94px;
+  background: none;
+  border: none;
+  touch-action: none;
+  cursor: grab;
+  outline-offset: -3px;
+}
+.care-response {
+  display: block;
+  width: 100%;
+  pointer-events: none;
+  position: relative;
+}
+.care-response .wardrobe-pet {
+  transform-origin: 50% 94%;
+}
+.care-love {
+  position: absolute;
+  inset: 8px 0 auto;
+  width: 100%;
+}
+.care-ball,
+.care-bite,
+.care-crumbs {
+  position: absolute;
+  left: 50%;
+  top: 65%;
+  translate: -50% 0;
+  display: flex;
+}
+.care-crumbs {
+  width: 54px;
+  top: 76%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .care-response:has(.care-bite) .wardrobe-pet {
+    animation: care-chew 0.24s ease-in-out 0.2s 3;
+  }
+  .care-bite {
+    animation: care-eat 0.95s ease-in-out both;
+  }
+  .care-crumbs {
+    animation: care-scatter 0.42s ease-out 0.35s 2 both;
+  }
+  .care-love {
+    animation: care-hearts 0.72s ease-out both;
+  }
+  .care-response[data-action='Pet'] .wardrobe-pet {
+    animation: care-lean 0.55s ease-in-out;
+  }
+  .care-response:has(.care-ball) .wardrobe-pet {
+    animation: care-fetch 1.38s ease-in-out;
+  }
+  .care-ball {
+    animation: care-toss 1.38s ease-in-out;
+  }
+}
+@keyframes care-chew {
+  50% {
+    transform: scale(1.08, 0.9);
+  }
+}
+@keyframes care-eat {
+  from {
+    transform: translateY(26px) rotate(-25deg);
+  }
+  28% {
+    transform: translateY(-5px);
+  }
+  52% {
+    transform: scale(0.74);
+  }
+  77% {
+    transform: scale(0.48);
+  }
+  to {
+    transform: scale(0);
+  }
+}
+@keyframes care-scatter {
+  from {
+    transform: scale(0.4);
+  }
+  to {
+    transform: translateY(12px) scale(1.35);
+    opacity: 0;
+  }
+}
+@keyframes care-hearts {
+  from {
+    transform: translateY(16px) scale(0.7);
+  }
+  60% {
+    transform: translateY(-4px) scale(1.05);
+  }
+}
+@keyframes care-lean {
+  36% {
+    transform: rotate(-9deg) scale(1.05);
+  }
+  75% {
+    transform: rotate(4deg);
+  }
+}
+@keyframes care-fetch {
+  16% {
+    transform: scale(1.08, 0.9);
+  }
+  36% {
+    transform: translate(calc(var(--reach) * 0.6), -6px);
+  }
+  50%,
+  60% {
+    transform: translateX(var(--reach));
+  }
+  78% {
+    transform: translate(calc(var(--reach) * 0.45), -6px);
+  }
+  92% {
+    transform: scale(1.05, 0.94);
+  }
+}
+@keyframes care-toss {
+  0% {
+    transform: translateY(20px);
+  }
+  19% {
+    transform: translate(calc(var(--reach) * 0.55), -42px) rotate(150deg);
+  }
+  35% {
+    transform: translate(var(--reach), 14px) rotate(270deg);
+  }
+  44% {
+    transform: translate(var(--reach), 2px);
+  }
+  50% {
+    transform: translate(var(--reach), 14px);
+  }
+  60% {
+    transform: translateX(var(--reach));
+  }
+  78% {
+    transform: translate(calc(var(--reach) * 0.45), -6px);
+  }
+}

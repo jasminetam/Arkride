@@ -1,0 +1,64 @@
+.workshop {
+  fill: #211b18;
+  stroke: var(--accent);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .workshop [class^='ws-'] {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation-timing-function: ease-in-out;
+  }
+  .ws-table { animation: ws-in 240ms cubic-bezier(.2,.8,.36,1.18); }
+  .ws-wave, .ws-hop { animation: ws-hop 550ms 2; }
+  .ws-table > g > g:nth-of-type(2) .ws-wave { animation-delay: 85ms; }
+  .ws-table > g > g:nth-of-type(3) .ws-wave { animation-delay: 170ms; }
+  .ws-table > g > g:nth-of-type(4) .ws-wave { animation-delay: 255ms; }
+  .ws-table > g > g:nth-of-type(5) .ws-wave { animation-delay: 340ms; }
+  .ws-flash { animation: ws-flash 700ms; }
+  .ws-arrive { animation: ws-arrive 700ms both; }
+  .ws-send { animation: ws-send 800ms both; }
+  .workshop .ws-later { animation-delay: 250ms; }
+  .workshop .ws-gear { animation: ws-spin 3s linear 2; }
+  .workshop .ws-strike { transform-origin: bottom left; animation: ws-strike 600ms 4; }
+  .ws-fit, .ws-pack { animation: ws-pack 900ms both; }
+  [data-workshop='package'] .ws-pack { animation-name: ws-seal; }
+  .ws-scan { animation: ws-scan 900ms 2; }
+  .workshop .ws-tick { transform-origin: 0 83%; animation: ws-spin 1.5s steps(8) 3; }
+  .ws-five { animation: ws-five 850ms; }
+  .ws-pop, .ws-stamp { animation: ws-pop 500ms 180ms both; }
+  .ws-tug { animation: ws-tug 460ms 3; }
+  .ws-ship { animation: ws-ship 1s both; }
+  .workshop .ws-tape { transform-origin: top; animation: ws-tape 350ms both; }
+  .workshop .ws-flip { transform-origin: left; animation: ws-flip 600ms 4; }
+  .ws-type { animation: ws-type 170ms 12; }
+  .ws-steam { animation: ws-steam 800ms 2; }
+  .ws-boom { animation: ws-boom 1.3s both; }
+  .ws-chase { animation: ws-chase 730ms 2; }
+  .ws-glass { animation: ws-spin 1.4s; }
+}
+
+@keyframes ws-in { from { opacity: 0; transform: translateY(4px) scale(.85); } }
+@keyframes ws-hop { 22% { transform: translateY(1px) scaleY(.88); } 54% { transform: translateY(-5px); } }
+@keyframes ws-flash { 45% { fill: #fff9dd; } }
+@keyframes ws-arrive { from { transform: translate(14px,-6px) rotate(15deg); } 70% { transform: translateX(-5px); } }
+@keyframes ws-send { from { transform: translateX(-10px) scale(.6); } 50% { transform: translateY(-4px); } to { transform: translateX(8px) scale(.75); } }
+@keyframes ws-spin { to { transform: rotate(360deg); } }
+@keyframes ws-strike { 28% { transform: rotate(-16deg); } 58% { transform: rotate(32deg); } }
+@keyframes ws-pack { from { transform: translateY(-4px) rotate(-8deg); } 60%,100% { transform: translateY(6px); } 76% { transform: translateY(2px); } }
+@keyframes ws-seal { from { transform: scaleY(.4) translateY(8px); } 70% { transform: scaleY(1.1); } }
+@keyframes ws-scan { 50% { transform: translate(-9px,4px); } }
+@keyframes ws-five { 0%,100% { transform: translateY(6px) scaleY(.3); } 45%,60% { transform: translateY(-2px); } }
+@keyframes ws-tape { from { transform: scaleY(.08); } }
+@keyframes ws-pop { from { transform: scale(1.4) rotate(-14deg); opacity: 0; } 58% { transform: scale(.88); } }
+@keyframes ws-tug { 25% { transform: translateX(-3px) rotate(-4deg); } 75% { transform: translateX(3px) rotate(4deg); } }
+@keyframes ws-ship { 40% { transform: translateX(-3px); } 100% { transform: translate(15px,-4px) scale(.72); } }
+@keyframes ws-flip { 50% { transform: skewY(-12deg) scaleX(.12); } }
+@keyframes ws-type { 50% { transform: translateY(3px) rotate(13deg); } }
+@keyframes ws-steam { to { opacity: 0; transform: translateY(-5px) scale(1.15); } }
+@keyframes ws-boom { from { transform: scale(.2); } 30% { transform: scale(1.17); } to { opacity: 0; transform: translateY(-5px) scale(.8); } }
+@keyframes ws-chase { 25% { transform: translate(-4px,1px) rotate(-6deg); } 68% { transform: translate(5px,-2px) rotate(6deg); } }

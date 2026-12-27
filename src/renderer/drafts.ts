@@ -3,6 +3,7 @@
  * In memory only, so private text and pictures never reach the disk.
  */
 import type { BrowserTab } from '../shared/browser.ts';
+import type { CompanionDraft } from '../shared/companion.ts';
 import type { ImageAttachment } from '../shared/types.ts';
 import type { Walk } from './recall.ts';
 
@@ -68,6 +69,14 @@ function write(key: string, draft: Draft) {
 export function editDraft(key: string, change: (draft: Draft) => Partial<Draft>) {
   const draft = readDraft(key);
   write(key, { ...draft, ...change(draft) });
+}
+
+export function appendCompanionDraft(key: string, { text, files }: CompanionDraft) {
+  editDraft(key, draft => ({
+    text: draft.text && text ? `${draft.text}\n${text}` : draft.text || text,
+    files: [...draft.files, ...files.filter(file => !draft.files.some(other => other.path === file.path))],
+    walk: null,
+  }));
 }
 
 /** Takes the message out to be sent; give it to `endSend` if it is refused. With `textOnly` the attachments stay. */

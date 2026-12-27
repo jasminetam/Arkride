@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
-import type { CompanionActivity, CompanionBridge, CompanionMood, CompanionRow, CompanionState } from '../shared/companion.ts';
+import type { CompanionActivity, CompanionBridge, CompanionMood, CompanionProgress, CompanionRow, CompanionState } from '../shared/companion.ts';
 import { companionScene, companionWorkers, pickVariant, SCENES, VARIANTS, type Variant } from './companionVariants.ts';
+import { CompanionMenu, type DesktopMode } from './CompanionMenu.tsx';
+import { CompanionPrompt } from './CompanionPrompt.tsx';
+import { returnBriefing } from './companionBriefing.ts';
+import { useCrew, CrewPanel, CrewArt, ProjectSouvenir, type Crew } from './CompanionCrew.tsx';
+import { collectionOf, type Pet } from './companionCrew.ts';
+import { personality } from './CompanionEvolution.tsx';
+import { HabitatArt } from './CompanionHabitat.tsx';
+import { RewardReveal } from './CompanionRewards.tsx';
+import { Workshop } from './CompanionWorkshop.tsx';
+import { PetLife } from './CompanionLife.tsx';
+import { Icon, StatusGlyph } from './Icon.tsx';
 
 declare global {
   interface Window {
@@ -55,7 +66,11 @@ function usePlayer(svg: React.RefObject<SVGSVGElement | null>, play: { variant: 
   const running = useRef(new Map<Element, Animation[]>());
   useLayoutEffect(() => {
     const root = svg.current!;
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (play.variant === STILL || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      for (const animations of running.current.values()) for (const animation of animations) animation.cancel();
+      running.current.clear();
+      return;
+    }
     // Where each moving part is now, read before the old animations let go of it.
     const left = new Map<Element, Keyframe>();
     for (const [part, animations] of running.current) {
@@ -92,24 +107,35 @@ function usePlayer(svg: React.RefObject<SVGSVGElement | null>, play: { variant: 
   }, [svg, play, done]);
 }
 
+const STILL: Variant = { name: 'still', seconds: 0, tracks: {} };
+const WAVE: Variant = {
+  name: 'gentleWave',
+  seconds: 4,
+  tracks: { handR: ['translate(6px,-24px)', 'translate(14px,-34px)', 'translate(4px,-34px)', 'translate(14px,-34px)', 'translate(6px,-24px)', '', '', ''] },
+};
 /** Picks variant after variant for a scene: random, no immediate repeat, asleep after a minute of idling. */
-function useVariants(scene: string, fixed: Variant | undefined) {
+function useVariants(scene: string, fixed: Variant | undefined, evolved?: Pet) {
   const since = useRef(0);
-  const first = () => ({ scene, variant: fixed ?? VARIANTS[scene]![0]!, turn: 0 });
+  const first = () => ({ scene, fixed, variant: fixed ?? (scene === 'waiting' ? WAVE : VARIANTS[scene]![0]!), turn: 0 });
   const [play, setPlay] = useState(first);
   // A new scene starts at once, on its first variant: the celebration, the breath.
-  if (play.scene !== scene) setPlay(first());
+  if (play.scene !== scene || play.fixed !== fixed) setPlay(first());
   useEffect(() => {
     since.current = performance.now();
   }, [scene]);
   const next = useCallback(
     () =>
-      setPlay(now => ({
-        scene: now.scene,
-        variant: fixed ?? pickVariant(now.scene, now.variant.name, now.scene === 'idle' && performance.now() - since.current > SLEEP_AFTER_MS),
-        turn: now.turn + 1,
-      })),
-    [fixed],
+      setPlay(now => {
+        const idle = now.scene === 'idle';
+        const asleep = idle && performance.now() - since.current > SLEEP_AFTER_MS;
+        let variant = fixed;
+        if (!fixed && idle && !asleep && evolved && now.turn % 2 === 0) {
+          const name = personality(evolved, now.turn / 2);
+          if (name !== now.variant.name) variant = VARIANTS.idle!.find(candidate => candidate.name === name);
+        }
+        return { ...now, variant: variant ?? pickVariant(now.scene, now.variant.name, asleep), turn: now.turn + 1 };
+      }),
+    [fixed, evolved],
   );
   return [play, next] as const;
 }
@@ -123,16 +149,65 @@ function Desktop() {
   const [state, setState] = useState<CompanionState>(() => (window.companion ? { mood: 'idle', title: '', detail: '', workers: 0, others: 0 } : preview()));
   // What the bubble last said, kept while it fades out.
   const [said, setSaid] = useState(state);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState<{ initialId?: string }>();
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
+  const crew = useCrew(state);
+  const [mode, setMode] = useState<DesktopMode>('free');
+  const [explore, setExplore] = useState(false);
+  const [motion] = useState(() => matchMedia('(prefers-reduced-motion: reduce)'));
+  const [reduced, setReduced] = useState(motion.matches);
+  useEffect(() => {
+    const update = () => setReduced(motion.matches);
+    motion.addEventListener('change', update);
+    return () => motion.removeEventListener('change', update);
+  }, [motion]);
+  const [panel, setPanel] = useState<'Crew' | 'Rewards' | { target?: CompanionRow; files: File[] }>();
+  const [ready, setReady] = useState(!window.companion);
+  const [workshop, setWorkshop] = useState(false);
+  const [menu, setMenu] = useState(false);
+  useEffect(() => {
+    const toggle = (event: Event) => {
+      if (event.target instanceof Element && event.target.matches('.companion-menu')) setMenu((event as ToggleEvent).newState === 'open');
+    };
+    document.addEventListener('beforetoggle', toggle, true);
+    return () => document.removeEventListener('beforetoggle', toggle, true);
+  }, []);
+  const [briefing, setBriefing] = useState<string>();
+  const [dragging, setDragging] = useState(false);
+  const [dropping, setDropping] = useState(false);
+  const click = useRef<number | undefined>(undefined);
+  const close = () => setPanel(undefined);
+  const prompt = (files: File[] = []) => setPanel({ target: state.sessions?.[0], files });
+  const quiet = mode === 'focus' || mode === 'pocket';
+  function change(next: DesktopMode) {
+    setMode(next);
+    setBriefing(undefined);
+    window.companion?.dock(next === 'focus' ? 'free' : next);
+  }
+  useLayoutEffect(() => {
+    if (!panel) return;
+    window.companion?.editing(true);
+    if (typeof panel === 'string') document.querySelector<HTMLElement>('.crew-panel button')?.focus();
+    return () => window.companion?.editing(false);
+  }, [panel]);
+  useEffect(() => {
+    if (!briefing) return;
+    const timer = window.setTimeout(() => setBriefing(undefined), 10000);
+    return () => clearTimeout(timer);
+  }, [briefing]);
 
   useEffect(() => {
+    let previous: CompanionState | undefined;
     window.companion?.onState(next => {
+      if (previous?.awaySince !== undefined && next.awaySince === undefined) setBriefing(returnBriefing(previous, next, Date.now()));
+      if (!previous) setReady(true);
+      previous = next;
       setState(next);
       if (next.mood !== 'idle') setSaid(next);
-      if (next.mood === 'idle' || !next.sessions?.length) setExpanded(false);
+      if (next.mood === 'idle' || !next.sessions?.length) setExpanded(undefined);
     });
     window.companion?.ready();
+    return () => clearTimeout(click.current);
   }, []);
 
   // The window lets clicks through except over what is drawn; it still forwards mouse moves.
@@ -143,7 +218,7 @@ function Desktop() {
       last = next;
       window.companion?.hover(next);
     };
-    const moved = (event: MouseEvent) => set(event.target instanceof Element && event.target.closest('button, .sessions') !== null);
+    const moved = (event: MouseEvent) => set(event.target instanceof Element && event.target.closest('button, .sessions, .menu, .crew-panel') !== null);
     const left = () => set(false);
     document.addEventListener('mousemove', moved);
     document.documentElement.addEventListener('mouseleave', left);
@@ -154,7 +229,11 @@ function Desktop() {
   }, []);
 
   function press(event: PointerEvent<HTMLButtonElement>) {
-    if (event.button !== 0) return;
+    clearTimeout(click.current);
+    if (event.button !== 0) {
+      click.current = undefined;
+      return;
+    }
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { x: event.screenX, y: event.screenY, moved: false };
   }
@@ -165,6 +244,11 @@ function Desktop() {
     const dx = event.screenX - from.x;
     const dy = event.screenY - from.y;
     if (!from.moved && Math.hypot(dx, dy) < DRAG_SLOP) return;
+    if (!from.moved) {
+      click.current = undefined;
+      setDragging(true);
+      if (mode === 'window' || mode === 'pocket') setMode('free');
+    }
     drag.current = { x: event.screenX, y: event.screenY, moved: true };
     window.companion?.move(dx, dy);
   }
@@ -172,63 +256,156 @@ function Desktop() {
   function release() {
     const from = drag.current;
     drag.current = null;
-    if (from && !from.moved) window.companion?.open();
+    setDragging(false);
+    if (!from || from.moved) return;
+    if (click.current !== undefined) {
+      click.current = undefined;
+      prompt();
+    } else {
+      click.current = window.setTimeout(() => {
+        click.current = undefined;
+        window.companion?.open();
+      }, 350);
+    }
   }
 
   const fixed = pinned();
-  const scene = fixed?.scene ?? companionScene(state);
+  const scene = quiet ? 'idle' : (fixed?.scene ?? companionScene(state));
+  const covered = !!expanded || !!panel;
   const talking = state.mood !== 'idle';
+  const available = ready && !fixed && !talking && !covered && !quiet && !dragging && !dropping && !briefing && !menu && !workshop;
+  const roaming = explore && available && mode === 'free' && !reduced ? crew.favourite : null;
+  useEffect(() => {
+    if (!roaming) return;
+    window.companion?.roam(roaming);
+    return () => window.companion?.roam(null);
+  }, [roaming]);
+  const others = said.companions?.reduce((count, card) => (card.workerId === undefined ? count - 1 : count), said.others) ?? said.others;
 
   return (
     <main
       className="companion"
-      onContextMenu={event => {
-        event.preventDefault();
-        if (event.target instanceof Element && event.target.closest('button, .sessions')) window.companion?.menu();
+      style={fixed ? undefined : crew.style}
+      data-mode={mode}
+      data-companions={state.companions?.length}
+      onKeyDown={event => {
+        if (event.key === 'Escape' && typeof panel === 'string') close();
       }}
     >
-      <button
-        type="button"
-        className={talking ? 'bubble on' : 'bubble'}
-        data-mood={said.mood}
-        hidden={expanded}
-        onClick={() => setExpanded(true)}
-        disabled={!talking || !state.sessions?.length}
-        aria-hidden={!talking}
-        title="Show all sessions"
-      >
-        <Summary row={said} others={said.others} />
-      </button>
+      <div className="bubbles" hidden={covered || quiet}>
+        <button
+          type="button"
+          className={talking ? 'bubble on' : 'bubble'}
+          data-mood={said.mood}
+          onClick={() => setExpanded({})}
+          disabled={!talking || !state.sessions?.length}
+          aria-hidden={!talking}
+          title="Show all sessions"
+        >
+          <Summary row={said} others={others} />
+          {talking && briefing && (
+            <span className="return-note ellipsis" role="status" title={briefing}>
+              While away: {briefing}
+            </span>
+          )}
+        </button>
+        {state.companions?.map(card => {
+          const session = state.sessions?.find(row => row.id === card.sessionId);
+          if (!session) return null;
+          return (
+            <button
+              type="button"
+              className="bubble on"
+              key={JSON.stringify([card.sessionId, card.workerId])}
+              data-mood={card.mood}
+              title={card.workerId === undefined ? `Session: ${session.title}` : `Worker: ${card.workerId} · ${session.title}`}
+              onClick={() => setExpanded({ initialId: card.sessionId })}
+            >
+              <Summary row={card} />
+            </button>
+          );
+        })}
+      </div>
 
-      <Creature scene={scene} drones={state.mood === 'running' ? Math.min(companionWorkers(state), MAX_DRONES) : 0} fixed={fixed?.variant} />
+      <Creature
+        scene={scene}
+        drones={!quiet && state.mood === 'running' ? Math.min(companionWorkers(state), MAX_DRONES) : 0}
+        fixed={quiet ? STILL : fixed?.variant}
+        onScene={setWorkshop}
+        state={state}
+        crew={crew}
+        dragging={dragging}
+      />
+      <RewardReveal crew={crew} available={available} open={() => setPanel('Rewards')} />
+      {!covered && !quiet && briefing && !talking && (
+        <button className="bubble on briefing" onClick={() => setBriefing(undefined)} aria-label={`Dismiss briefing: ${briefing}`}>
+          <strong>While you were away</strong>
+          <span role="status">{briefing}</span>
+        </button>
+      )}
 
       <button
         type="button"
         className="creature"
-        hidden={expanded}
+        hidden={covered}
         aria-label="Open Arkride"
+        aria-description="Double-click for a prompt. Right-click for companion options."
+        title="Click to open Arkride · Double-click for a prompt · Right-click for options"
+        data-dropping={dropping}
+        onDragOver={event => {
+          if (!event.dataTransfer.types.includes('Files')) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
+          setDropping(true);
+        }}
+        onDragLeave={() => setDropping(false)}
+        onDrop={event => {
+          event.preventDefault();
+          setDropping(false);
+          if (event.dataTransfer.files.length) prompt(Array.from(event.dataTransfer.files));
+        }}
         onPointerDown={press}
         onPointerMove={move}
         onPointerUp={release}
-        onPointerCancel={() => (drag.current = null)}
+        onPointerCancel={() => {
+          drag.current = null;
+          click.current = undefined;
+          setDragging(false);
+        }}
         // Keyboard activation only; the pointer is handled above.
         onClick={event => event.detail === 0 && window.companion?.open()}
       />
-      {expanded && state.sessions && <Sessions rows={state.sessions} collapse={() => setExpanded(false)} />}
+      {expanded && state.sessions && <Sessions rows={state.sessions} initialId={expanded.initialId} collapse={() => setExpanded(undefined)} />}
+      {typeof panel === 'string' ? <CrewPanel crew={crew} close={close} initial={panel} /> : panel && <CompanionPrompt {...panel} close={close} />}
+      <CompanionMenu
+        mode={mode}
+        change={change}
+        prompt={() => prompt()}
+        crew={() => setPanel('Crew')}
+        sessionsOpen={!!expanded}
+        explore={explore}
+        reduced={reduced}
+        toggleExplore={() => setExplore(active => !active)}
+      />
     </main>
   );
 }
 
-function Summary({ row, others = 0 }: { row: CompanionRow | CompanionState; others?: number }) {
+function Summary({ row, others = 0 }: { row: CompanionRow | CompanionState | CompanionProgress; others?: number }) {
+  const worker = 'workerId' in row && row.workerId !== undefined;
+  const advice = 'id' in row ? row.advice : 'sessions' in row && row.sessions?.[0]?.advice;
   return (
     <>
-      <span className="head">
-        <span className="dot" />
-        <span className="title">{row.title}</span>
-        {row.progress !== undefined && <span className="percent">{row.progress}%</span>}
-        {others > 0 && <span className="others">+{others}</span>}
+      <span className="row head">
+        <StatusGlyph status={row.mood === 'waiting' && !worker ? 'needs' : row.mood} />
+        <span className="title ellipsis">{row.title}</span>
+        {'sessionId' in row && <span className="card-kind">{worker ? 'Worker' : 'Session'}</span>}
+        {others > 0 && <span className="faint">+{others}</span>}
       </span>
-      <span className="detail">{row.detail}</span>
+      <span className="row detail faint">
+        <span className="ellipsis">{advice ? 'Can I get your advice?' : row.detail}</span>
+        {row.progress !== undefined && <span className="percent">{row.progress}%</span>}
+      </span>
       {row.progress !== undefined ? (
         <span className="bar">
           <span style={{ transform: `scaleX(${Math.max(0, Math.min(100, row.progress)) / 100})` }} />
@@ -244,8 +421,8 @@ function Summary({ row, others = 0 }: { row: CompanionRow | CompanionState; othe
   );
 }
 
-function Sessions({ rows, collapse }: { rows: CompanionRow[]; collapse: () => void }) {
-  const [id, select] = useState<string>();
+function Sessions({ rows, initialId, collapse }: { rows: CompanionRow[]; initialId?: string; collapse: () => void }) {
+  const [id, select] = useState(initialId);
   const selected = rows.find(row => row.id === id);
   if (id !== undefined && !selected) select(undefined);
 
@@ -261,39 +438,47 @@ function Sessions({ rows, collapse }: { rows: CompanionRow[]; collapse: () => vo
     >
       <header>
         {selected ? (
-          <button type="button" onClick={() => select(undefined)}>
-            Back
-          </button>
+          <>
+            <button type="button" className="icon-button" title="Back" aria-label="Back" onClick={() => select(undefined)}>
+              <Icon name="back" />
+            </button>
+            <strong>Session details</strong>
+          </>
         ) : (
-          <strong>Sessions ({rows.length})</strong>
+          <strong>
+            Sessions <span className="faint">{rows.length}</span>
+          </strong>
         )}
-        <button type="button" onClick={collapse}>
-          Collapse
+        <button type="button" className="icon-button" title="Collapse" aria-label="Collapse" onClick={collapse}>
+          <Icon name="close" />
         </button>
       </header>
-      <div className="session-scroll" hidden={!!selected}>
+      <div className="session-scroll session-list" hidden={!!selected}>
         {rows.map(row => (
           <button type="button" className="session-row" key={row.id} data-mood={row.mood} onClick={() => select(row.id)}>
             <Summary row={row} />
+            <Icon name="chevron" />
             {row.workerDetails.map((worker, index) => (
-              <span className="worker" key={index}>
+              <span className="worker ellipsis faint" key={index} title={worker}>
                 {worker}
               </span>
             ))}
-            <span className="session-links">
+            <span className="session-meta faint">
               {row.verify.length > 0 && <span>Verify {row.verify.length}</span>}
               {row.todos.length > 0 && <span>To-do {row.todos.length}</span>}
               {row.suggestions.length > 0 && <span>Suggestions {row.suggestions.length}</span>}
               {row.report && <span>Report</span>}
-              <span>Details ›</span>
             </span>
           </button>
         ))}
       </div>
       {selected && (
         <>
-          <div className="session-scroll session-details" data-mood={selected.mood} tabIndex={0}>
+          <div className="session-scroll session-details" key={selected.id} data-mood={selected.mood} tabIndex={0}>
             <Summary row={selected} />
+            {selected.advice && <Editor key={JSON.stringify(selected.advice)} row={selected} advice={selected.advice} />}
+            <Draft row={selected} />
+            {selected.savedTodos && <Items label="Saved to-dos" items={selected.savedTodos} />}
             <Items label="Verify" items={selected.verify} />
             <Items label="To-dos" items={selected.todos} />
             <Items label="Suggestions" items={selected.suggestions} />
@@ -305,12 +490,141 @@ function Sessions({ rows, collapse }: { rows: CompanionRow[]; collapse: () => vo
               </>
             )}
           </div>
-          <button type="button" className="open-session" onClick={() => window.companion?.open(selected.id)}>
-            Open in Arkride
-          </button>
+          <footer>
+            <button type="button" className="open-session" onClick={() => window.companion?.open(selected.id)}>
+              <Icon name="external" />
+              Open in Arkride
+            </button>
+          </footer>
         </>
       )}
     </section>
+  );
+}
+
+function Draft({ row }: { row: CompanionRow }) {
+  const [drafting, setDrafting] = useState(false);
+  return drafting ? (
+    <Editor row={row} close={() => setDrafting(false)} />
+  ) : (
+    <button type="button" className="link draft" onClick={() => setDrafting(true)}>
+      <Icon name="plus" />
+      Draft to-do
+    </button>
+  );
+}
+
+type EditorProps = { row: CompanionRow } & ({ advice: NonNullable<CompanionRow['advice']>; close?: never } | { advice?: never; close: () => void });
+
+function Editor({ row, advice, close }: EditorProps) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const field = useRef<HTMLTextAreaElement>(null);
+  const drafting = !advice;
+
+  // The window starts non-focusable, so waiting for a DOM focus event is too late.
+  function focusField() {
+    field.current?.focus();
+    window.companion?.editing(true);
+  }
+
+  useLayoutEffect(() => {
+    const input = field.current;
+    if (!input) return;
+    if (drafting) focusField();
+    return () => {
+      if (document.activeElement === input) window.companion?.editing(false);
+    };
+  }, [drafting]);
+
+  async function submit() {
+    setBusy(true);
+    setError('');
+    try {
+      if (advice) await window.companion!.advise(row.id, advice.id, text);
+      else {
+        await window.companion!.saveTodo(row.id, text.trim());
+        close();
+      }
+    } catch {
+      setError(advice ? 'Could not send. Check the question and retry.' : 'Could not save. Check the task and retry.');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div
+      className="session-editor"
+      onKeyDown={event => {
+        if (event.key !== 'Escape') return;
+        event.stopPropagation();
+        if (close && !busy) close();
+        else field.current?.blur();
+      }}
+    >
+      {advice ? (
+        <div id="question">
+          {advice.title && <strong>{advice.title}</strong>}
+          {advice.message && <div>{advice.message}</div>}
+        </div>
+      ) : (
+        <strong>Draft to-do</strong>
+      )}
+      {advice?.options ? (
+        <div role="radiogroup" aria-labelledby="question">
+          {advice.options.map((option, index) => (
+            <label key={index}>
+              <input type="radio" name="advice" disabled={busy} checked={text === option} onChange={() => setText(option)} />
+              {option}
+            </label>
+          ))}
+        </div>
+      ) : (
+        <textarea
+          ref={field}
+          rows={1}
+          aria-label={advice ? 'Your advice' : 'To-do'}
+          aria-describedby={advice ? 'question' : undefined}
+          placeholder={advice ? 'Your advice' : 'What needs doing?'}
+          disabled={busy}
+          value={text}
+          onChange={event => setText(event.target.value)}
+          onPointerDown={event => {
+            if (event.button === 0) focusField();
+          }}
+          onBlur={() => window.companion?.editing(false)}
+        />
+      )}
+      {error && (
+        <div className="error-text" role="alert">
+          {error}
+        </div>
+      )}
+      <div className="editor-actions row">
+        <button type="button" className="primary" disabled={busy || !text.trim()} onClick={submit}>
+          <Icon name={advice ? 'send' : 'check'} />
+          {advice ? 'Send advice' : 'Save'}
+        </button>
+        {close && (
+          <button type="button" className="link" disabled={busy} onClick={close}>
+            Cancel
+          </button>
+        )}
+        {!advice && !text && row.suggestions[0] && (
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              setText(row.suggestions[0]!);
+              focusField();
+            }}
+          >
+            Use suggestion
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -387,14 +701,42 @@ function Teammate({ side }: { side: 'L' | 'R' }) {
   );
 }
 
-function Creature({ scene, drones, fixed }: { scene: string; drones: number; fixed: Variant | undefined }) {
+function Creature({
+  scene,
+  drones,
+  fixed,
+  state,
+  crew,
+  dragging = false,
+  onScene,
+}: {
+  scene: string;
+  drones: number;
+  fixed: Variant | undefined;
+  state?: CompanionState;
+  crew?: Crew;
+  dragging?: boolean;
+  onScene?: (active: boolean) => void;
+}) {
   const svg = useRef<SVGSVGElement>(null);
-  const [play, next] = useVariants(scene, fixed);
+  const evolved = crew?.evolved.includes(crew.favourite) ? crew.favourite : undefined;
+  const [play, next] = useVariants(scene, fixed, evolved);
   usePlayer(svg, play, next);
   const on = (name: string) => (play.scene === name ? 'prop on' : 'prop');
   const team = play.scene === 'multiWorker' || play.scene === 'multiSession' || play.scene === 'multiSessionWorkers';
+  const costume = crew?.outfits[crew.favourite]?.costume;
+  const asleep = play.variant.name === 'doze' || play.variant.name === 'dream' || play.variant.name === 'meditate';
+  const room = !fixed && state?.mood === 'idle' && crew?.rooms[crew.project ?? ''];
+  const animatedIdle = state?.mood === 'idle' && !dragging && !asleep;
+  const specialIdle = animatedIdle && (evolved || (costume && collectionOf(costume) === 'Legendary'));
   return (
     <svg ref={svg} className="stage" viewBox="0 0 260 150" aria-hidden="true" data-scene={play.scene} data-playing={play.variant.name}>
+      {room && (
+        <g className="home-background">
+          <HabitatArt room={room} />
+        </g>
+      )}
+      {!fixed && crew && <ProjectSouvenir crew={crew} />}
       <ellipse data-part="shadow" className="shadow" cx="130" cy="142" rx="30" ry="4.5" />
       <circle data-part="aura" className="aura" cx="130" cy="94" r="46" />
 
@@ -444,6 +786,7 @@ function Creature({ scene, drones, fixed }: { scene: string; drones: number; fix
           </g>
           <ellipse data-part="mouth" className="mouth hidden" cx="130" cy="100" rx="3.5" ry="2.5" />
           <path data-part="ring" className="ring" d="M84 100a46 11 0 0 0 92 0" />
+          {!fixed && crew && <CrewArt crew={crew} animate={animatedIdle} />}
         </g>
       </g>
 
@@ -647,6 +990,12 @@ function Creature({ scene, drones, fixed }: { scene: string; drones: number; fix
           );
         })}
       </g>
+      {!fixed && crew && state && (
+        <>
+          <Workshop state={state} crew={crew} onScene={onScene} />
+          {!specialIdle && (!room || play.turn > 0 || dragging) && <PetLife state={state} crew={crew} dragging={dragging} variant={play.variant.name} turn={play.turn} />}
+        </>
+      )}
     </svg>
   );
 }

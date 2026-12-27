@@ -1,58 +1,102 @@
-:root {
-  --panel: #111010;
-  --raised: #27190f;
-  --line: #322a24;
-  --fg: #f3efeb;
-  --muted: #a89f97;
-  --accent: #ff7a1a;
-  --ok: #69bd8b;
-  --warn: #f7d84a;
-  --bad: #ff6078;
-  --settle: cubic-bezier(0.2, 0, 0, 1);
-}
+@import './clientBase.css';
 
-html,
 body {
-  margin: 0;
   background: transparent;
-  font-family: -apple-system, 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft JhengHei UI', system-ui, sans-serif;
-  user-select: none;
-}
-
-button {
-  font: inherit;
-  border: 0;
-  padding: 0;
-  cursor: pointer;
-}
-
-button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 .companion {
+  user-select: none;
   position: relative;
   width: 260px;
-  height: 260px;
-  overflow: hidden;
+  height: 100%;
+  margin-left: var(--wing, 0px);
 }
 
 /* --- Bubble --- */
 
-.bubble {
+.bubbles:not([hidden]) {
   position: absolute;
-  left: 14px;
-  right: 14px;
+  left: 8px;
+  right: 8px;
   bottom: 152px;
-  display: grid;
-  gap: 3px;
-  padding: 8px 11px 9px;
-  text-align: left;
-  color: var(--fg);
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 6px;
+}
+
+.bubble:nth-child(2) {
+  --accent: var(--warn);
+}
+
+.bubble:nth-child(3) {
+  --accent: var(--ok);
+}
+
+/* The native window stays 260px wide for stacked cards on narrow displays.
+   Otherwise the stage has a column to its left, and a matching one for mint. */
+@media (min-width: 440px) {
+  .companion[data-companions='1'] {
+    --wing: calc(100vw - 260px);
+  }
+
+  .companion[data-companions='2'] {
+    --wing: calc((100vw - 260px) / 2);
+  }
+
+  .bubble:not(:first-child) {
+    position: absolute;
+    width: calc(var(--wing) - 8px);
+    bottom: -97px;
+    translate: 0 50%;
+  }
+
+  .bubble:nth-child(2) {
+    right: calc(100% + 8px);
+  }
+
+  .bubble:nth-child(3) {
+    left: calc(100% + 8px);
+  }
+
+  .bubble:not(:first-child)::after {
+    content: '';
+    position: absolute;
+    top: calc(50% - 5px);
+    border-block: 5px solid transparent;
+    pointer-events: none;
+  }
+
+  .bubble:nth-child(2)::after {
+    left: 100%;
+    border-left: 6px solid var(--accent);
+  }
+
+  .bubble:nth-child(3)::after {
+    right: 100%;
+    border-right: 6px solid var(--accent);
+  }
+}
+
+.card-kind {
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.bubble,
+.sessions {
   background: var(--panel);
+  color: var(--fg);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 8px;
+  line-height: 1.4;
+}
+
+.bubble {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 9px 12px;
+  text-align: left;
   opacity: 0;
   transform: translateY(8px) scale(0.94);
   transform-origin: 50% 100%;
@@ -63,7 +107,11 @@ button:focus-visible {
     visibility 0s 0.18s;
 }
 
-.bubble[hidden] {
+.bubble[aria-hidden='true'] {
+  pointer-events: none;
+}
+
+.companion button[hidden] {
   display: none;
 }
 
@@ -76,65 +124,34 @@ button:focus-visible {
     transform 0.26s var(--settle);
 }
 
-.head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.dot {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-
-[data-mood='waiting'] .dot {
-  background: var(--warn);
-}
-
-[data-mood='completed'] .dot {
-  background: var(--ok);
-}
-
-[data-mood='failed'] .dot {
-  background: var(--bad);
-}
-
-.title,
-.detail {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
 .title {
   flex: 1;
-  font-size: 12px;
   font-weight: 600;
 }
 
-.detail {
-  font-size: 11px;
-  color: var(--muted);
+.head .faint,
+.detail,
+.worker,
+.session-meta {
+  font-size: 12px;
 }
 
-.others {
-  flex: none;
-  padding: 0 6px;
-  font-size: 10px;
-  line-height: 16px;
-  color: var(--accent);
-  background: var(--raised);
-  border-radius: 8px;
+.detail,
+.bar,
+.worker,
+.session-meta {
+  margin-left: 22px;
+}
+
+.percent {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
 }
 
 .bar {
   display: block;
   height: 3px;
-  margin-top: 3px;
+  margin-top: 4px;
   overflow: hidden;
   background: var(--line);
   border-radius: 2px;
@@ -164,24 +181,12 @@ button:focus-visible {
 
 /* --- Session list and detail --- */
 
-.percent {
-  color: var(--accent);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
 .sessions {
   position: absolute;
   inset: 4px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--panel);
-  color: var(--fg);
-  font-size: 12px;
-  line-height: 1.45;
   overflow-wrap: anywhere;
   animation: expand 200ms var(--settle);
   transform-origin: 50% 25%;
@@ -197,77 +202,81 @@ button:focus-visible {
 .sessions header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 4px 6px 4px 12px;
+  gap: 6px;
+  padding: 3px 6px;
   border-bottom: 1px solid var(--line);
 }
 
-.sessions button {
-  color: var(--accent);
-  background: transparent;
-  padding: 6px;
+.sessions header strong {
+  flex: 1;
 }
 
-.sessions button:hover {
-  background: var(--raised);
+.sessions header strong:first-child {
+  padding-left: 8px;
 }
 
-.sessions button:focus-visible {
-  outline-offset: -2px;
+.sessions header .faint {
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .session-scroll {
   flex: 1;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--muted) transparent;
 }
 
-.sessions .session-row {
+.session-list {
+  padding: 4px;
+}
+
+.session-row {
+  position: relative;
   display: grid;
-  gap: 3px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
   width: 100%;
-  padding: 9px 12px;
-  text-align: left;
+  padding: 8px 25px 8px 8px;
   color: inherit;
-  border-bottom: 1px solid var(--line);
+  text-align: left;
+  background: transparent;
+  border: none;
 }
 
-.worker {
+.session-row .icon {
+  position: absolute;
+  right: 6px;
+  top: 10px;
   color: var(--muted);
-  font-size: 11px;
-  padding-left: 8px;
-  border-left: 2px solid var(--line);
 }
 
-.session-links {
+.session-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 8px;
-  margin-top: 2px;
-  color: var(--warn);
-  font-size: 11px;
+  gap: 0 10px;
 }
 
-.session-links span:last-child {
-  margin-left: auto;
-  color: var(--accent);
+.session-meta:empty {
+  display: none;
 }
 
 .session-details {
-  padding: 10px 12px;
+  padding: 6px 12px;
   white-space: pre-wrap;
   user-select: text;
 }
 
-.session-details .title,
-.session-details .detail {
+.session-details:focus-visible {
+  outline-offset: -2px;
+}
+
+.session-details .ellipsis {
   white-space: pre-wrap;
 }
 
 .session-details h3 {
-  margin: 10px 0 2px;
-  color: var(--warn);
+  margin: 12px 0 3px;
+  color: var(--muted);
   font-size: 12px;
 }
 
@@ -276,22 +285,68 @@ button:focus-visible {
   padding-left: 16px;
 }
 
-.sessions .open-session {
+.draft {
+  margin-top: 8px;
+}
+
+.session-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.session-editor textarea {
+  field-sizing: content;
+  min-width: 0;
+  max-height: calc(4lh + 14px);
+  resize: none;
+}
+
+.session-editor label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 0;
+}
+
+.session-editor input {
+  flex: none;
+  margin: 0;
+}
+
+.editor-actions {
+  flex-wrap: wrap;
+}
+
+.sessions footer {
   border-top: 1px solid var(--line);
-  padding: 9px;
-  font-weight: 600;
+  padding: 5px 12px;
+}
+
+.open-session {
+  width: 100%;
+  justify-content: center;
 }
 
 /* --- Button over the creature --- */
 
+button.creature,
+button.creature:hover:not(:disabled),
+button.creature:active:not(:disabled) {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
 .creature {
   position: absolute;
   left: 90px;
-  top: 164px;
+  bottom: 12px;
   width: 80px;
   height: 84px;
   border-radius: 50%;
-  background: transparent;
   cursor: grab;
   touch-action: none;
 }
@@ -310,6 +365,79 @@ button:focus-visible {
   height: 150px;
   overflow: visible;
   pointer-events: none;
+}
+
+.companion:has(.creature[hidden]) .stage {
+  display: none;
+}
+
+.companion-menu button {
+  padding-block: 2px;
+  line-height: 19px;
+}
+
+.companion-menu button:disabled {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.companion-menu hr {
+  margin-block: 3px;
+}
+
+.quick-prompt .session-scroll {
+  display: grid;
+  align-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 8px 12px;
+}
+
+.quick-prompt textarea {
+  resize: none;
+  min-width: 0;
+}
+
+.creature[data-dropping='true'] {
+  outline: 2px dashed var(--accent);
+  outline-offset: 4px;
+}
+
+.briefing {
+  position: absolute;
+  inset: auto 8px 152px;
+  white-space: normal;
+}
+
+.briefing span,
+.return-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+[data-mode='focus'] .eyes-open,
+[data-mode='pocket'] [data-part='handL'],
+[data-mode='pocket'] [data-part='handR'],
+[data-mode='pocket'] [data-part='ring'] {
+  display: none;
+}
+
+[data-mode='focus'] [data-part='shut'] {
+  opacity: 1;
+}
+
+[data-mode='focus'] .pose {
+  transform: scale(1.03, 0.9);
+}
+
+[data-mode='pocket'] .stage {
+  bottom: -41px;
+}
+
+[data-mode='pocket'] .creature {
+  bottom: 0;
+  height: 58px;
+  border-radius: 40px 40px 0 0;
 }
 
 /* Parts carry no transform of their own: that belongs to the variant playing. */
@@ -638,6 +766,8 @@ text.hidden {
 /* --- Gallery (plain browser) --- */
 
 .gallery {
+  height: 100%;
+  overflow: auto;
   display: grid;
   grid-template-columns: repeat(6, 260px);
   gap: 6px;

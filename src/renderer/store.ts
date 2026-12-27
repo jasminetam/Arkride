@@ -20,7 +20,7 @@ import type {
 } from '../shared/types.ts';
 import { forgetChat, keepSessions, remember, views } from './chatMemory.ts';
 import { pushDialog } from './dialogQueue.ts';
-import { dropDrafts, holdDraftTiles } from './drafts.ts';
+import { appendCompanionDraft, dropDrafts, holdDraftTiles } from './drafts.ts';
 import { withMemory } from './projectMemory.ts';
 import { addSent, recallList } from './recall.ts';
 import { sidebarSessions } from './sessionOrder.ts';
@@ -495,6 +495,19 @@ export async function refreshWorkspace() {
 export async function start() {
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) markRead(state.sessionId);
+  });
+  window.arkride.onCompanionDraft?.(async draft => {
+    const id = draft.sessionId ?? state.sessionId;
+    const key = id ?? state.projectId;
+    if (!key || state.setup !== 'ready') return false;
+    if (id) {
+      if (!state.app?.sessions.some(entry => entry.id === id)) return false;
+      if (state.session?.id !== id) await openSession(id);
+      if (state.session?.id !== id) return false;
+      set({ layout: 'split', workerId: null });
+    }
+    appendCompanionDraft(key, draft);
+    return true;
   });
   window.arkride.onPush(message => {
     if (message.type === 'app') {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clampCompanion, type CompanionSession, companionState } from '../src/shared/companion.ts';
-import type { AgentMeta, Item, Status } from '../src/shared/types.ts';
+import { clampCompanion, companionAnswer, type CompanionSession, companionState } from '../src/shared/companion.ts';
+import type { AgentMeta, Item, Status, UiRequest } from '../src/shared/types.ts';
 
 function agent(id: string, status: Status, items: Item[] = [], meta: Partial<AgentMeta> = {}) {
   return { meta: { id, kind: id === 'main' ? 'main' : 'omp', role: '', task: '', model: '', status, activity: '', tokens: 0, cost: 0, ...meta } satisfies AgentMeta, items };
@@ -28,10 +28,70 @@ test('a question beats work, which beats a finished run; the latest of a kind wi
   assert.equal(waiting.sessionId, 'asking');
   assert.equal(waiting.state.mood, 'waiting');
   assert.equal(waiting.state.others, 2);
+  assert.ok(!('companions' in waiting.state));
   assert.deepEqual(
     waiting.state.sessions?.map(row => row.id),
     ['asking', 'newer', 'older', 'done'],
   );
+});
+
+test('extra progress follows the two newest other runs without exposing session details', () => {
+  const primary = session('first', { busy: true, updatedAt: 4 });
+  const second = session('second', { busy: true, updatedAt: 3, title: 'Build', agents: [agent('main', 'running', [tool('bash', 'Bundling')], { progressPercent: 102 })], suggestions: ['private'] });
+  const third = session('third', { busy: true, updatedAt: 2, agents: [agent('main', 'running')] });
+  const fourth = session('fourth', { busy: true });
+  const pair = companionState([second, finished('done', 'completed', 5), primary], 0).state;
+  assert.deepEqual(pair.companions, [{ sessionId: 'second', title: 'Build', mood: 'running', detail: 'Bundling', activity: 'command', workers: 0, progress: 100 }]);
+  for (const sessions of [
+    [third, primary, second],
+    [fourth, third, primary, second],
+  ]) {
+    const { state } = companionState(sessions, 0);
+    assert.deepEqual(
+      state.companions?.map(card => card.sessionId),
+      ['second', 'third'],
+    );
+    assert.equal(state.companions?.[1]?.progress, undefined);
+    assert.equal(state.others, sessions.length - 1);
+  }
+});
+
+test('one worker takes the third spot across running sessions, preferring the primary team', () => {
+  const primary = session('one', { busy: true, updatedAt: 3, agents: [agent('main', 'running'), agent('Builder', 'running', [tool('edit')], { progressPercent: 35.6 })] });
+  const second = session('two', { busy: true, updatedAt: 2 });
+  const third = session('three', { busy: true, agents: [agent('main', 'running'), agent('Builder', 'running', [tool('read')])] });
+  const cards = companionState([third, second, primary], 0).state.companions;
+  assert.deepEqual(
+    cards?.map(card => [card.sessionId, card.workerId, card.progress]),
+    [
+      ['two', undefined, undefined],
+      ['one', 'Builder', 36],
+    ],
+  );
+  const other = companionState([third, second], 0).state.companions;
+  assert.equal(other?.[0]?.workers, 1);
+  assert.equal(other?.[1]?.sessionId, 'three');
+  assert.equal(other?.[1]?.detail, 'Reading files');
+  assert.equal(other?.[1]?.progress, undefined);
+});
+
+test('worker cards show only live work and disappear when the team winds down', () => {
+  const main = agent('main', 'running', [tool('wait')], { progressPercent: 80 });
+  const done = agent('Old', 'completed', [tool('write', 'private')], { progressPercent: 100 });
+  const builder = agent('Builder', 'running', [tool('bash', 'Building\nassets')], { progressPercent: -5 });
+  const waiting = agent('Planner', 'waiting', [tool('edit', 'private')], { task: 'private', progressPercent: 47 });
+  const team = session('team', { busy: true, agents: [main, done, builder, waiting, agent('Writer', 'running', [{ kind: 'text', text: 'private', live: true }])] });
+  const { state } = companionState([team], 0);
+  assert.deepEqual(state.companions, [
+    { sessionId: 'team', workerId: 'Builder', title: 'Builder', mood: 'running', activity: 'command', detail: 'Building assets', workers: 0, progress: 0 },
+    { sessionId: 'team', workerId: 'Planner', title: 'Planner', mood: 'waiting', activity: undefined, detail: 'Waiting', workers: 0, progress: 47 },
+  ]);
+  assert.doesNotMatch(JSON.stringify(state), /private|secret/);
+  const single = { ...team, agents: [main, done, builder] };
+  const ended = session('past', { agents: [agent('main', 'completed', [], { endedAt: 5 }), waiting, builder] });
+  for (const sessions of [[single, ended], [ended], [{ ...team, needsInput: true }], [{ ...team, busy: false }]]) {
+    assert.ok(!('companions' in companionState(sessions, 0).state));
+  }
 });
 
 test('unseen finishes stay visible without counting as active sessions', () => {
@@ -67,21 +127,51 @@ test('each session shows its own active workers without their transcripts or too
   assert.doesNotMatch(JSON.stringify(state), /private|secret/);
 });
 
-test('questions have generic labels, never the prompts, choices or secret inputs', () => {
+test('question labels stay generic and advice exposes only the first ordinary question', () => {
   const asking = session('asking', {
     needsInput: true,
     requests: [
       { id: 'private', method: 'input', secret: true, title: 'private', prefill: 'private' },
       { id: '2', method: 'confirm', approval: true, message: 'private' },
       { id: '3', method: 'confirm', title: 'private' },
-      { id: '4', method: 'select', options: ['private'] },
+      { id: '4', method: 'select', title: 'Pick', message: 'Which file?', options: ['A', 'B'], optionDetails: [{ description: 'private' }] },
       { id: '5', method: 'form', html: 'private' },
+      { id: '6', method: 'input', message: 'private' },
     ],
   });
   const { state } = companionState([asking], 0);
   assert.equal(state.detail, 'Secret input needed');
-  assert.deepEqual(state.sessions![0]!.verify, ['Secret input needed', 'Approval needed', 'Confirmation needed', 'Needs your answer', 'Needs your answer']);
+  assert.deepEqual(state.sessions![0]!.verify, ['Secret input needed', 'Approval needed', 'Confirmation needed', 'Needs your answer', 'Needs your answer', 'Needs your answer']);
+  assert.deepEqual(state.sessions![0]!.advice, { id: '4', title: 'Pick', message: 'Which file?', options: ['A', 'B'] });
   assert.doesNotMatch(JSON.stringify(state), /private/);
+});
+
+test('advice rejects stale, protected and unsupported questions, even when their ids match', () => {
+  const input: UiRequest = { id: 'q', method: 'input', title: 'Name', message: 'Which name?', prefill: 'private', options: ['private'] };
+  const row = (requests: UiRequest[]) => companionState([session('s', { needsInput: true, requests })], 0).state.sessions![0]!;
+  const shown = row([input]);
+  assert.deepEqual(shown.advice, { id: 'q', title: 'Name', message: 'Which name?' });
+  assert.equal(companionAnswer(shown, row([input]), 'q', 'example'), 'example');
+  for (const value of [null, 1, { confirmed: true }, '  ']) assert.throws(() => companionAnswer(shown, shown, 'q', value), /valid answer/);
+  assert.throws(() => companionAnswer(shown, shown, 'old', 'example'), /changed/);
+  assert.throws(() => companionAnswer(shown, row([]), 'q', 'example'), /changed/);
+  assert.throws(() => companionAnswer(shown, { ...shown, id: 'other' }, 'q', 'example'), /changed/);
+  assert.equal(row([input, { ...input, secret: true }]).advice, undefined);
+  for (const change of [{ secret: true }, { approval: true }, { method: 'confirm' }, { method: 'editor' }, { method: 'form' }, { method: 'select', options: [] }] satisfies Partial<UiRequest>[]) {
+    const current = row([{ ...input, ...change }]);
+    assert.equal(current.advice, undefined);
+    assert.throws(() => companionAnswer(shown, current, 'q', 'example'), /changed/);
+  }
+  for (const change of [{ id: 'new' }, { message: 'Which branch?' }]) {
+    assert.throws(() => companionAnswer(shown, row([{ ...input, ...change }]), 'q', 'example'), /changed/);
+  }
+  const select: UiRequest = { ...input, method: 'select', options: ['example', 'other'] };
+  const choices = row([select]);
+  assert.throws(() => companionAnswer(shown, choices, 'q', 'example'), /changed/);
+  assert.throws(() => companionAnswer(choices, choices, 'q', 'unknown'), /valid answer/);
+  assert.equal(companionAnswer(choices, choices, 'q', 'other'), 'other');
+  select.options![1] = 'new';
+  assert.throws(() => companionAnswer(choices, row([select]), 'q', 'example'), /changed/);
 });
 
 test('finished sessions show outstanding checks, todo status, suggestions and the latest report for that run', () => {
@@ -112,6 +202,7 @@ test('finished sessions show outstanding checks, todo status, suggestions and th
   });
   const row = companionState([done], 0).state.sessions![0]!;
   assert.deepEqual(row.verify, ['Check rendering']);
+  assert.deepEqual(row.savedTodos, ['Check later']);
   assert.deepEqual(row.todos, ['Done: Build', 'In progress: Test', 'Pending: Ship', 'Abandoned: Revert']);
   assert.deepEqual(row.suggestions, ['Add examples']);
   assert.equal(row.report, report);

@@ -1,12 +1,21 @@
-import { BrowserWindow, ipcMain, type IpcMainEvent, Menu, screen } from 'electron';
+import { BrowserWindow, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, MessageChannelMain, screen } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { clampCompanion, COMPANION_SIZE, type CompanionSession, type CompanionState, companionState } from '../shared/companion.ts';
+import { COMPANION_SIZE, companionAnswer, type CompanionDock, type CompanionRow, type CompanionSession, type CompanionState, companionState } from '../shared/companion.ts';
+import { companionBounds, dockedCompanion, movedCompanion } from './companionBounds.ts';
+import { companionDraft } from './companionDraft.ts';
+import { CompanionRoam } from './companionRoam.ts';
+import { GUEST_SIZE, roamingPet, type RoamingPet } from './companionRoamRoute.ts';
+import { PetEvents } from './petEvents.ts';
 
 const PAGE = join(__dirname, '../renderer/companion.html');
 /** Streaming changes the sessions many times a second; the companion is told at most this often. */
 const COALESCE_MS = 150;
+
+function workAreaFor(position: Point) {
+  return screen.getDisplayMatching({ ...position, width: COMPANION_SIZE, height: COMPANION_SIZE }).workArea;
+}
 
 interface Point {
   x: number;
@@ -16,7 +25,10 @@ interface Point {
 export interface CompanionHost {
   /** The setting is on and the main window exists. */
   enabled(): boolean;
+  mainWindow(): BrowserWindow | null;
   sessions(): CompanionSession[];
+  saveTodo(sessionId: string, text: string): Promise<void> | undefined;
+  advise(sessionId: string, requestId: string, value: string): void;
   /** The user is looking at the main window. */
   focused(): boolean;
   /** Brings Arkride forward, on the session if one is shown. */
@@ -31,6 +43,13 @@ export interface CompanionHost {
 export class Companion {
   #host: CompanionHost;
   #window: BrowserWindow | null = null;
+  #anchor!: Point;
+  #dock: CompanionDock = 'free';
+  #favourite: RoamingPet | null = null;
+  #guests?: CompanionRoam;
+  #awaySince?: number;
+  events?: PetEvents;
+  #cards = 0;
   #timer: NodeJS.Timeout | undefined;
   #sent: CompanionState | undefined;
   #shown: string | undefined;
@@ -41,32 +60,59 @@ export class Companion {
   constructor(host: CompanionHost) {
     this.#host = host;
     this.#on('companion:ready', () => {
+      this.#window!.setFocusable(false);
       this.#sent = undefined;
       this.#send();
     });
-    const open = (sessionId = this.#shown) => {
-      this.#host.open(sessionId);
-      this.seen();
-    };
     this.#on('companion:open', id => {
-      if (id === undefined || (typeof id === 'string' && this.#sent?.sessions?.some(row => row.id === id))) open(id);
+      if (id !== undefined && (typeof id !== 'string' || !this.#sent?.sessions?.some(row => row.id === id))) return;
+      this.#host.open(id ?? this.#shown);
+      this.seen();
     });
-    this.#on('companion:menu', () => {
-      const window = this.#window!;
-      // On Windows, Escape goes to the foreground app unless the popup's owner has focus.
-      if (process.platform === 'win32') {
-        window.setFocusable(true);
-        window.focus();
+    this.#on('companion:hide', () => this.#host.hide());
+    this.#on('companion:roam', favourite => {
+      if (favourite === null || roamingPet(favourite)) this.#roam(favourite);
+    });
+    this.#on('companion:dock', mode => {
+      if (mode !== 'pocket' && mode !== 'window' && mode !== 'free') return;
+      this.#dock = mode;
+      if (mode !== 'free') this.#roam(null);
+      this.#place();
+    });
+    ipcMain.handle('companion:draft', async (event, text: unknown, paths: unknown, id: unknown) => {
+      if (!this.#trusted(event)) throw new Error('Unknown sender');
+      const draft = companionDraft(text, paths, id);
+      if (id !== undefined && (!this.#sent?.sessions?.some(row => row.id === id) || !this.#host.sessions().some(session => session.id === id))) throw new Error('Session not available.');
+      const owner = this.#host.mainWindow();
+      if (!owner || owner.isDestroyed() || owner.webContents.isLoadingMainFrame()) throw new Error('Arkride is not ready.');
+      // A private reply port keeps local paths off the browser bridge. Clear the pet input only on acceptance.
+      const { port1, port2 } = new MessageChannelMain();
+      const { promise, resolve } = Promise.withResolvers<boolean>();
+      const timer = setTimeout(() => resolve(false), 15000);
+      try {
+        port1.once('message', reply => resolve(reply.data === true));
+        port1.start();
+        owner.webContents.postMessage('companion:draft', draft, [port2]);
+        if (!(await promise)) throw new Error('Open a project in Arkride and try again.');
+      } finally {
+        clearTimeout(timer);
+        port1.close();
       }
-      Menu.buildFromTemplate([
-        { label: 'Open Arkride', click: () => open() },
-        { label: 'Hide companion', click: () => this.#host.hide() },
-      ]).popup({
-        window,
-        callback: () => {
-          if (process.platform === 'win32' && !window.isDestroyed()) window.setFocusable(false);
-        },
-      });
+      this.#host.open();
+    });
+    this.#handle('companion:saveTodo', (shown, _current, text) => {
+      if (typeof text !== 'string') throw new Error('Enter a task.');
+      return this.#host.saveTodo(shown.id, text);
+    });
+    this.#handle('companion:advise', (shown, current, requestId, value) => {
+      const answer = companionAnswer(shown, current, requestId, value);
+      this.#host.advise(shown.id, current.advice!.id, answer);
+    });
+    this.#on('companion:editing', active => {
+      if (typeof active !== 'boolean') return;
+      const window = this.#window!;
+      window.setFocusable(active);
+      if (active) window.focus();
     });
     this.#on('companion:move', (dx, dy) => {
       if (typeof dx === 'number' && typeof dy === 'number' && Number.isFinite(dx) && Number.isFinite(dy)) this.#move(dx, dy);
@@ -74,7 +120,8 @@ export class Companion {
     this.#on('companion:hover', over => {
       if (typeof over === 'boolean') this.#window!.setIgnoreMouseEvents(!over, { forward: true });
     });
-    const settle = () => this.#window && this.#place(this.#window.getBounds(), screen.getDisplayMatching(this.#window.getBounds()).workArea);
+    const settle = () => this.#window && this.#place();
+    screen.on('display-added', settle);
     screen.on('display-removed', settle);
     screen.on('display-metrics-changed', settle);
   }
@@ -86,10 +133,19 @@ export class Companion {
   }
 
   destroy() {
+    this.#roam(null);
+    this.events?.clear();
+    this.events = undefined;
+    this.#dock = 'free';
+    this.#awaySince = undefined;
     clearTimeout(this.#timer);
     this.#timer = undefined;
     this.#window?.destroy();
     this.#window = null;
+  }
+
+  follow() {
+    if (this.#window && this.#dock === 'window') this.#place();
   }
 
   /** Call when a session may have changed. */
@@ -104,29 +160,57 @@ export class Companion {
     this.refresh();
   }
 
+  #roam(favourite: RoamingPet | null) {
+    const canExplore = this.#window?.isVisible() && !this.#suspended && this.#dock === 'free' && this.#sent?.mood === 'idle';
+    if (favourite !== this.#favourite || !canExplore) {
+      this.#guests?.destroy();
+      this.#guests = undefined;
+    }
+    this.#favourite = favourite;
+    if (!favourite || this.#guests || !canExplore) return;
+    const area = workAreaFor(this.#anchor);
+    if (area.width >= GUEST_SIZE && area.height >= GUEST_SIZE) this.#guests = new CompanionRoam(PAGE, favourite, area, this.#anchor);
+  }
+
   /** Out of the way of a screenshot. */
   suspend(suspended: boolean) {
     this.#suspended = suspended;
     if (suspended) this.#window?.hide();
     else this.#window?.showInactive();
+    this.#roam(this.#favourite);
+  }
+
+  #trusted(event: IpcMainEvent | IpcMainInvokeEvent) {
+    return this.#window && event.sender === this.#window.webContents && event.senderFrame === event.sender.mainFrame && event.senderFrame.url.split(/[?#]/)[0] === pathToFileURL(PAGE).href;
+  }
+
+  #handle(channel: string, run: (shown: CompanionRow, current: CompanionRow, ...args: unknown[]) => void | Promise<void>) {
+    ipcMain.handle(channel, (event, id: unknown, ...args: unknown[]) => {
+      if (!this.#trusted(event)) throw new Error('Unknown sender');
+      const shown = this.#sent?.sessions?.find(row => row.id === id);
+      if (!shown) throw new Error('Session not shown.');
+      this.#send();
+      const current = this.#sent?.sessions?.find(row => row.id === id);
+      if (!current) throw new Error('Session no longer available.');
+      return run(shown, current, ...args);
+    });
   }
 
   #on(channel: string, run: (...args: unknown[]) => void) {
     ipcMain.on(channel, (event: IpcMainEvent, ...args: unknown[]) => {
-      if (this.#window && event.sender === this.#window.webContents && event.senderFrame?.url.split(/[?#]/)[0] === pathToFileURL(PAGE).href) run(...args);
+      if (this.#trusted(event)) run(...args);
     });
   }
 
   #create() {
     const saved = this.#host.position();
-    const primary = screen.getPrimaryDisplay().workArea;
-    // Clamping the far corner gives the bottom right.
-    const position = saved && Number.isFinite(saved.x) && Number.isFinite(saved.y) ? saved : { x: primary.x + primary.width, y: primary.y + primary.height };
-    const { workArea } = screen.getDisplayMatching({ ...position, width: COMPANION_SIZE, height: COMPANION_SIZE });
+    const position = saved && Number.isFinite(saved.x) && Number.isFinite(saved.y) ? saved : undefined;
+    const area = position ? workAreaFor(position) : screen.getPrimaryDisplay().workArea;
+    this.#cards = 0;
+    const { anchor, bounds } = companionBounds(position ?? { x: area.x + area.width, y: area.y + area.height }, area, this.#cards);
+    this.#anchor = anchor;
     const window = new BrowserWindow({
-      width: COMPANION_SIZE,
-      height: COMPANION_SIZE,
-      ...clampCompanion(position, workArea),
+      ...bounds,
       show: false,
       transparent: true,
       backgroundColor: '#00000000',
@@ -145,6 +229,7 @@ export class Companion {
       webPreferences: { preload: join(__dirname, 'companionPreload.cjs'), sandbox: true, contextIsolation: true },
     });
     this.#window = window;
+    this.events = new PetEvents(() => this.refresh());
     this.#seenAt = Date.now();
     this.#sent = undefined;
     window.setIgnoreMouseEvents(true, { forward: true });
@@ -154,8 +239,14 @@ export class Companion {
       if (!this.#suspended) window.showInactive();
     });
     window.on('closed', () => {
-      if (this.#window === window) this.#window = null;
+      if (this.#window !== window) return;
+      this.#window = null;
+      this.#roam(null);
     });
+    window.on('hide', () => this.#roam(this.#favourite));
+    window.on('show', () => this.#roam(this.#favourite));
+    window.webContents.on('did-start-loading', () => this.#roam(null));
+    window.webContents.on('render-process-gone', () => this.#roam(null));
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     window.webContents.on('will-navigate', event => event.preventDefault());
     void window.loadFile(PAGE);
@@ -165,25 +256,45 @@ export class Companion {
     clearTimeout(this.#timer);
     this.#timer = undefined;
     if (!this.#window) return;
-    if (this.#host.focused()) this.#seenAt = Date.now();
-    const { state, sessionId } = companionState(this.#host.sessions(), this.#seenAt);
+    if (this.#host.focused()) {
+      this.#seenAt = Date.now();
+      this.#awaySince = undefined;
+    } else this.#awaySince ??= Date.now();
+    const sessions = this.#host.sessions();
+    const { state, sessionId } = companionState(sessions, this.#seenAt);
+    state.awaySince = this.#awaySince;
+    state.petEvents = this.events?.recent;
+    state.project = sessions.find(session => session.id === sessionId)?.project ?? state.petEvents?.at(-1)?.project;
     this.#shown = sessionId;
     if (isDeepStrictEqual(state, this.#sent)) return;
     this.#sent = state;
+    if (state.mood !== 'idle') this.#roam(null);
+    const cards = state.companions?.length ?? 0;
+    if (cards !== this.#cards) {
+      this.#cards = cards;
+      this.#place();
+    }
     this.#window.webContents.send('companion:state', state);
   }
 
   /** Always with its size: Windows changes it between displays of different scaling. */
-  #place(position: Point, area: Electron.Rectangle) {
-    const next = clampCompanion(position, area);
-    this.#window!.setBounds({ ...next, width: COMPANION_SIZE, height: COMPANION_SIZE });
-    return next;
+  #place() {
+    const owner = this.#dock === 'window' ? this.#host.mainWindow()?.getBounds() : undefined;
+    const area = owner ? screen.getDisplayMatching(owner).workArea : workAreaFor(this.#anchor);
+    const { anchor, bounds } = this.#dock === 'free' ? companionBounds(this.#anchor, area, this.#cards) : dockedCompanion(area, owner, this.#cards);
+    if (this.#dock === 'free') this.#anchor = anchor;
+    this.#window!.setBounds(bounds);
+    this.#guests?.relocate(area, this.#anchor);
   }
 
   #move(dx: number, dy: number) {
-    const [x, y] = this.#window!.getPosition() as [number, number];
+    this.#roam(null);
     // The display under the pointer, so that a drag can cross from one to the next.
     const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-    this.#host.savePosition(this.#place({ x: x + dx, y: y + dy }, workArea));
+    this.#dock = 'free';
+    const { anchor, bounds } = movedCompanion(this.#window!.getBounds(), dx, dy, workArea, this.#cards);
+    this.#anchor = anchor;
+    this.#window!.setBounds(bounds);
+    this.#host.savePosition(this.#anchor);
   }
 }

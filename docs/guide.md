@@ -52,9 +52,67 @@ Arkride also keeps working in the tray when you close the window and notifies yo
 
 ### Desktop companion
 
-Turn on **Show the desktop companion** in **Settings → omp** (off by default, desktop app only) and a small creature floats above your other windows. It shows one session: one that needs your answer first, else one at work, else one that finished or failed since you last looked at Arkride; among several, the latest. It animates what that session is doing, such as reading, editing, running a command or waiting for its workers.
+Turn on **Show the desktop companion** in **Settings → omp** (off by default, desktop app only). Drag the pet to move it. Clicks around it pass through to other windows. It stays while Arkride is in the tray and goes when Arkride quits. Right-click the pet or a progress card and choose **Hide companion** to turn the setting off.
 
-Click the creature or its bubble to bring Arkride forward on that session. Right-click either for **Open Arkride** or **Hide companion**. Hiding turns the setting off. Drag the creature wherever you like. Clicks around it go to the windows underneath. It stays while Arkride is in the tray and goes when Arkride quits.
+![The desktop companion’s crew controls, winter village and wardrobe with the star cape selected, with demo data](screenshot-companion.png)
+
+**Open or draft.** Click the pet to open Arkride on the session it shows. Double-click or choose **Quick prompt** from its right-click menu to type a message. You can also drop up to 32 files from disk onto the pet. Check the destination, then press Enter or choose **Review in Arkride** to add the text and attachments to the unsent draft. Shift+Enter adds a line. With no session showing, the destination is the current Arkride composer. Finish setup and open a project first. Nothing sends until you send it in Arkride.
+
+**Check progress.** A question comes first, with a gentle wave. Otherwise you see work in progress, then a finish or failure since you last looked at Arkride. The most recent session wins a tie. Click the main card for the list. When workers or sessions run together, up to two more cards appear beside the pet, stacked on narrow screens. Click one to open its session details. Check verification requests, to-dos, suggestions, workers and the latest report. Choose **Draft to-do**, then **Save** to keep a task for later. Type an answer or select a choice, then **Send advice**. For approvals or secrets, choose **Open in Arkride**. Choose **Collapse** to return to the pet.
+
+After at least a minute away from the Arkride window, returning to it briefly shows a summary when there’s news: unseen finishes and failures, current work and questions, and recent test results and commits. It’s a snapshot, not a full history. The pet celebrates without playing a sound.
+
+**Right-click for desk modes.** Choose **Focus mode** before presenting or playing a game. The pet sleeps and hides its cards; this is manual and doesn’t pause sessions or change other notifications. **Pocket mode** shows just the head at the bottom of the desktop work area. **Perch on Arkride** follows the top of Arkride’s own window, staying on screen where there isn’t room above it. Choose **Restore companion** for the usual view. Dragging also undocks a perched or pocketed pet. These modes last while the companion is open. The pet respects reduced motion.
+
+**Explore desktop.** Right-click the pet and choose **Explore desktop**. Your favourite stays put. The other four wander in their own small, click-through windows on the same display. They visit each other and your favourite, pausing to show a heart and their names. They don’t inspect or interact with other apps. Right-click your favourite and choose **Call pets home** to stop.
+
+Exploration starts off each time you open the companion. It pauses while the pet has work or news to show, while dragging it, while a menu or panel is open, and in focus, pocket or perch mode. It resumes when the pet is free and idle. Exploration is unavailable with reduced motion enabled.
+
+**My crew.** Right-click and choose **My crew**. Pick the orange organizer, mint perfectionist, gold fireball, purple bookworm or blue engineer as your favourite. Edit its name and press Enter. Choose **Rainy day** for rain gear; Arkride doesn’t check your location or the weather. While idle, watch for fishing, card games, a pillow fort, a tiny laptop, cursor chasing and shared naps. Local time brings midnight snacks, Halloween costumes, Christmas gifts and a cake on the anniversary of first opening the companion.
+
+**Care.** Choose **Care** to spend time with your favourite. Offer a berry, cookie or melon. Click or rub the pet to show affection, or choose **Toss left** or **Toss right** to play fetch. You can also Tab to the pet and press Space. No pet gets hungry or loses anything if you skip a visit, and playing doesn’t earn rewards.
+
+**Village.** All five pets live here, with their own houses, names and outfits. Select a resident, then choose **Visit** to spend time with that pet without changing your desktop favourite. The back arrow or Escape returns to the village.
+
+**Friends.** Select a resident and pick a partner from the list beside **Visit**. Start **Picnic**, **Ball** or **Dance** to build that pair’s friendship. The pair unlocks **Lanterns** after two games, **Parade** after five and **Fireworks** after nine. Open **Friends** to see all ten pairs and play their unlocked activities. Each start counts once. Stopping, watching or exploring the desktop doesn’t earn points. Friendships are saved and don’t fade.
+
+**Weather.** The village follows your computer’s clock. Dawn starts at 5 am, day at 8 am, dusk at 5 pm and night at 8 pm. Scenery changes with the Northern Hemisphere seasons in March, June, September and December. Choose **Weather** to see the current conditions or set clear skies, clouds, rain or snow. **Auto** simulates changing weather locally. With **Rainy day** enabled, Auto always brings rain. A manual choice overrides it until you switch back. Arkride doesn’t use your location or a weather service.
+
+**Shinies.** Each new task completion the companion sees has a 1 in 20 chance of revealing a new colour and markings. If 19 completions pass without a discovery, the next one is guaranteed. There are five to find: Rose quartz, Blue opal, Amethyst, Sunstone and Jade tide. You won’t get duplicates. Reopening a session doesn’t give another chance.
+
+Choose **Shinies** to compare any pet’s two looks and check your progress. After a discovery, select the pet and choose **Use shiny** or **Use original**. This changes only that pet’s appearance, keeping its outfit and evolution. Shine effects pause while the pet is working or sleeping, and with reduced motion.
+
+**Wardrobe.** Each pet can wear one costume and one accessory. Choose a favourite in **Crew**, then open **Wardrobe**. Select **Costumes** or **Accessories** and browse **Classic**, **Seasonal** or **Legendary**. Select a picture to preview the item on your pet. Choose **Wear** to replace just that slot, or select a checked item and choose **Take off**. Switch favourites to dress another pet. Each remembers its own outfit.
+
+**Rewards.** When the pet earns something, a silent gift opens above it. Several unlocks can arrive together. Click the gift for the full list or dismiss it with the cross. It waits until the pet is idle, menus and cards are closed, and Focus and Pocket modes are off. **My crew → Crew → Rewards** shows past unlocks, newest first. Nothing equips itself. Closing the companion before the reveal finishes keeps the gift for next time.
+
+**Home.** Each project has its own room. Check the label in **My crew → Crew → Home** before decorating: it follows the displayed session or the most recent project activity the pet saw. With no project yet, you’re decorating **Personal home**. Select **Left**, **Right**, **Wall** or **Floor**, choose a picture and press **Place**. Use **Clear** to put it away. A piece can appear on only one side in the same room; select it on the other side to move or swap it. The room appears behind the idle pet and steps aside for larger activities.
+
+Start with an oak stool, a fern, a star print and a braided rug. A passing test earns the reading chair, a commit earns the tiny desk and a worker handoff earns the cuckoo clock. Collect project souvenirs for a fish tank, bookshelf and moon lamp. Detected fixes earn the lava lamp and cloud rug.
+
+**Legendary evolutions.** Select a favourite in **Crew**, then open **Evolutions**. Preview any form, choose **Evolve** for your favourite once it’s earned, or **Revert** to switch back. Pets keep their names, outfits and individual form choices. A form changes appearance and which idle actions you see most often, not how tasks run.
+
+- Orange becomes the **Solar marshal** after five workers run in one session.
+- Mint becomes the **Jade sage** after the first detected fix.
+- Gold becomes the **Thunder comet** after a passing test.
+- Purple becomes the **Astral scribe** after three project souvenirs.
+- Blue becomes the **Titan mechanic** after the first commit.
+
+**Achievements.** Open **My crew → Crew → Achievements** to check all 26 wardrobe items, 12 furnishings, five evolutions, five shinies, bug fixes, project souvenirs and the group routine. Expand a collection for the requirements and progress of each item. Choose **Try on** to preview even a locked outfit without changing yours. The back arrow returns to your progress.
+
+The star cape and bow tie are yours to start with. Pass a test for the bee suit or finish a worker handoff for the sprout. A first commit unlocks the backpack, five workers unlock the captain’s hat and a rare group routine, a release unlocks the rocket suit and a recovery unlocks the bandage. Collect project souvenirs for the garden cloak, pilot goggles, moon suit, orbit ring and royal robe. Detected fixes earn the wizard hat, flower crown, dragon suit and eventually the golden net at 100 fixes.
+
+**Legendary costumes.** The Phoenix mantle flaps its wings and sheds embers after 25 detected fixes. Collect souvenirs from seven projects for the Aurora veil’s flowing ribbons and snow. For the Star forge’s spinning gear and orbiting stars, collect three project souvenirs, the captain’s hat and the rocket suit. These effects play in the large preview and replace the awake pet’s usual idle pastimes. They stop during work, sleep or dragging, and when reduced motion is on.
+
+**Seasonal collections.** Have the companion open during the festival, according to your computer’s local date. Both items unlock together and stay in your wardrobe all year.
+
+- **Halloween**, October 25–31: Bat cloak and Pumpkin hat.
+- **Christmas**, December 20–26: Holly coat and Santa hat.
+- **Lunar New Year**, the first 15 days of the first month of the Chinese lunar calendar: Brocade robe and Red lantern.
+
+**Workshop and keepsakes.** The workshop follows live activity, from handing out work to building, inspecting, packing and delivering it. Watch for worker handoffs, conflicts, a search detective, a test lab, a compaction suitcase, coffee on long commands, an hourglass at a rate limit and a group photo. **Scrapbook** keeps recent milestones and souvenirs from completed work, with habitats for different projects. Names, outfits and keepsakes are local to this installation. There are no streaks or penalties for being away.
+
+These reactions use activity Arkride observes while the companion is on, not your terminal history. Only recognized commands count, such as a direct `npm test`, `git commit` or `gh release create`. A failed test run followed by an edit and a passing rerun counts as a fix; that’s a clue, not proof that a bug was fixed. Wrapped commands or scripts may go unrecognized.
 
 ## Projects
 

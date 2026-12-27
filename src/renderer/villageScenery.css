@@ -1,0 +1,45 @@
+.village[data-phase='Day'] .village-windows {
+  fill: #99d6ec;
+}
+.village:is([data-phase='Dusk'], [data-phase='Night']) .village-windows {
+  filter: drop-shadow(0 0 3px #ffae32);
+}
+.village-drizzle,
+.village-flurry {
+  opacity: 0.75;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .village-clouds {
+    animation: village-drift 9s ease-in-out infinite alternate;
+  }
+  .village-drizzle,
+  .village-flurry {
+    animation: village-shower 1.2s ease-in -0.6s infinite;
+  }
+  .village-flurry {
+    animation-duration: 4s;
+    animation-delay: -2s;
+    animation-timing-function: ease-in-out;
+  }
+}
+@keyframes village-drift {
+  from {
+    transform: translateX(-5px);
+  }
+  to {
+    transform: translateX(5px);
+  }
+}
+@keyframes village-shower {
+  from {
+    transform: translate(3px, -9px);
+    opacity: 0;
+  }
+  25%, 75% {
+    opacity: 0.8;
+  }
+  to {
+    transform: translate(-5px, 15px);
+    opacity: 0;
+  }
+}

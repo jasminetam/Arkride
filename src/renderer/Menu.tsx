@@ -25,6 +25,8 @@ function onChoose(event: MouseEvent<HTMLElement>) {
   if ((event.target as Element).closest('button:not(:disabled)')) event.currentTarget.hidePopover();
 }
 
+export const menuHandlers = { onKeyDown, onClickCapture: onChoose };
+
 /** An icon button and the menu it opens. */
 export function Menu({ icon, label, title, className = '', disabled, children }: MenuProps) {
   const id = `menu-${useId().replace(/[^\w-]/g, '')}`;
@@ -40,8 +42,7 @@ export function Menu({ icon, label, title, className = '', disabled, children }:
         role="menu"
         aria-label={label}
         style={{ positionAnchor: `--${id}` }}
-        onKeyDown={onKeyDown}
-        onClickCapture={onChoose}
+        {...menuHandlers}
         onToggle={event => {
           if (event.newState === 'open') event.currentTarget.querySelector('button')!.focus();
         }}

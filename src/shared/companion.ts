@@ -7,7 +7,7 @@ interface CompanionSummary {
   mood: CompanionMood;
   /** Only while mood is 'running'. */
   activity?: CompanionActivity;
-  /** Session title; '' when idle. */
+  /** Session title or worker id; '' when idle. */
   title: string;
   /** One short line of what is happening; '' when idle. */
   detail: string;
@@ -22,15 +22,44 @@ export interface CompanionRow extends CompanionSummary {
   workerDetails: string[];
   verify: string[];
   todos: string[];
+  savedTodos?: string[];
+  advice?: { id: string; title?: string; message?: string; options?: string[] };
   suggestions: string[];
   report?: string;
 }
 
+export interface CompanionProgress extends CompanionSummary {
+  sessionId: string;
+  workerId?: string;
+}
+
+export interface PetEvent {
+  id: string;
+  kind: 'test' | 'pass' | 'fail' | 'bug' | 'compact' | 'limit' | 'commit' | 'release' | 'conflict' | 'recovery' | 'delegation' | 'handoff' | 'complete' | 'long';
+  project: string;
+  at: number;
+  workers: number;
+}
+
+export type CompanionDock = 'pocket' | 'window' | 'free';
+
+export interface CompanionDraft {
+  text: string;
+  files: { name: string; path: string }[];
+  sessionId?: string;
+}
+
 export interface CompanionState extends CompanionSummary {
+  /** Oldest first; independent of whether the corresponding session is still visible. */
+  petEvents?: PetEvent[];
+  project?: string;
+  awaySince?: number;
   /** Further sessions at work or waiting. */
   others: number;
   /** Primary session first, followed by other active sessions and unseen finishes. */
   sessions?: CompanionRow[];
+  /** Up to two more live summaries, nearest the primary first. */
+  companions?: CompanionProgress[];
 }
 
 export interface CompanionBridge {
@@ -39,8 +68,15 @@ export interface CompanionBridge {
   ready(): void;
   /** Bring Arkride forward on the chosen session, by default the primary one. */
   open(sessionId?: string): void;
-  /** Show the companion's context menu. */
-  menu(): void;
+  draft(text: string, files: File[], sessionId?: string): Promise<void>;
+  dock(mode: CompanionDock): void;
+  /** Let the other four pets explore this display. Null calls them home. */
+  roam(favourite: string | null): void;
+  saveTodo(sessionId: string, text: string): Promise<void>;
+  advise(sessionId: string, requestId: string, value: string): Promise<void>;
+  editing(active: boolean): void;
+  /** Turn off the companion setting. */
+  hide(): void;
   /** Move the window by this many screen pixels. */
   move(dx: number, dy: number): void;
   /** true while the pointer is over something drawn; elsewhere clicks pass through the window. */
@@ -52,6 +88,7 @@ export const COMPANION_SIZE = 260;
 
 /** A live session, as far as the companion needs it. */
 export interface CompanionSession {
+  project?: string;
   id: string;
   title: string;
   updatedAt: number;
@@ -65,7 +102,6 @@ export interface CompanionSession {
   suggestions?: readonly string[];
 }
 
-type Agent = CompanionSession['agents'][number];
 type LiveItem = Extract<Item, { kind: 'tool' | 'text' | 'thinking' }>;
 
 const TOOLS: Record<string, CompanionActivity> = {
@@ -115,14 +151,8 @@ function activityOf(item: LiveItem | undefined, workers: number): CompanionActiv
   return activity === 'delegating' && !workers ? 'thinking' : activity;
 }
 
-/** The orchestrator while it runs itself, else the worker started last. */
-function busyAgent(main: Agent, agents: readonly Agent[]) {
-  if (main.meta.status === 'running') return main;
-  let worker: Agent | undefined;
-  for (const agent of agents) {
-    if (agent !== main && agent.meta.status === 'running' && (!worker || (agent.meta.startedAt ?? 0) > (worker.meta.startedAt ?? 0))) worker = agent;
-  }
-  return worker ?? main;
+function progressOf({ progressPercent }: AgentMeta) {
+  if (progressPercent !== undefined && Number.isFinite(progressPercent)) return Math.min(100, Math.max(0, Math.round(progressPercent)));
 }
 
 function concise(text: string) {
@@ -137,45 +167,103 @@ function requestLabel(request: UiRequest) {
   return 'Needs your answer';
 }
 
+function adviceFor(requests: readonly UiRequest[]): CompanionRow['advice'] {
+  for (const request of requests) {
+    const { id, method, title, message, options, secret, approval } = request;
+    if (secret || approval || typeof id !== 'string' || !id || (method !== 'input' && method !== 'select')) continue;
+    // Session.answer resolves by id alone.
+    if (requests.some(other => other !== request && other.id === id)) continue;
+    if (method === 'input') return { id, title, message };
+    if (Array.isArray(options) && options.length && options.every(option => typeof option === 'string' && option.trim())) {
+      return { id, title, message, options: options.slice() };
+    }
+  }
+}
+
+/** Check the question the user saw against the live one, even between coalesced updates. */
+export function companionAnswer(shown: CompanionRow, current: CompanionRow, requestId: unknown, value: unknown) {
+  const before = shown.advice;
+  const now = current.advice;
+  if (
+    !before ||
+    !now ||
+    shown.id !== current.id ||
+    before.id !== requestId ||
+    now.id !== requestId ||
+    before.title !== now.title ||
+    before.message !== now.message ||
+    before.options?.length !== now.options?.length ||
+    before.options?.some((option, index) => option !== now.options?.[index])
+  ) {
+    throw new Error('The question changed. Review it again.');
+  }
+  if (typeof value !== 'string' || !value.trim() || (now.options && !now.options.includes(value))) throw new Error('Enter a valid answer.');
+  return value;
+}
+
 const TODO_LABELS = { pending: 'Pending', in_progress: 'In progress', completed: 'Done', abandoned: 'Abandoned' };
 
-function describe(session: CompanionSession, mood: Exclude<CompanionMood, 'idle'>): CompanionRow {
+function describe(session: CompanionSession, mood: Exclude<CompanionMood, 'idle'>, companions: CompanionProgress[], workerLimit: number): CompanionRow {
   const main = session.agents.find(agent => agent.meta.id === 'main');
+  let latestWorker: AgentMeta | undefined;
+  let workerItem: LiveItem | undefined;
   const workerDetails: string[] = [];
   for (const { meta, items } of session.agents) {
     if (meta.id === 'main' || (meta.status !== 'running' && meta.status !== 'waiting')) continue;
     const item = meta.status === 'running' ? liveItem(items) : undefined;
-    const detail = meta.status === 'waiting' ? 'Waiting' : (item?.kind === 'tool' && item.intent) || LABELS[activityOf(item, 0)];
+    const activity = meta.status === 'running' ? activityOf(item, 0) : undefined;
+    const detail = activity ? (item?.kind === 'tool' && item.intent) || LABELS[activity] : 'Waiting';
     workerDetails.push(concise(`${meta.id}: ${detail}`));
+    if (mood !== 'running') continue;
+    if (companions.length < workerLimit) {
+      companions.push({ sessionId: session.id, workerId: meta.id, title: meta.id, mood: meta.status, activity, detail: concise(detail), workers: 0, progress: progressOf(meta) });
+    }
+    if (main?.meta.status !== 'running' && meta.status === 'running' && (!latestWorker || (meta.startedAt ?? 0) > (latestWorker.startedAt ?? 0))) {
+      latestWorker = meta;
+      workerItem = item;
+    }
   }
   const verify: string[] = session.requests?.map(requestLabel) ?? [];
   const question = verify[0];
-  for (const item of session.openItems ?? []) if (item.kind === 'unverified' && !item.deferred) verify.push(item.text);
+  let savedTodos: string[] | undefined;
+  for (const item of session.openItems ?? []) {
+    if (item.deferred) (savedTodos ??= []).push(item.text);
+    else if (item.kind === 'unverified') verify.push(item.text);
+  }
   const todos: string[] = [];
   for (const phase of session.todos ?? []) for (const task of phase.tasks) todos.push(`${TODO_LABELS[task.status]}: ${task.content}`);
   const workers = workerDetails.length;
   const state: CompanionRow = { id: session.id, mood, title: session.title || 'New session', detail: '', workers, workerDetails, verify, todos, suggestions: session.suggestions?.slice() ?? [] };
+  if (savedTodos) state.savedTodos = savedTodos;
+  if (mood === 'waiting' && session.requests) {
+    const advice = adviceFor(session.requests);
+    if (advice) state.advice = advice;
+  }
   const startedAt = main?.meta.startedAt;
   const report = session.reports?.findLast(entry => entry.startedAt === startedAt);
   if (report) state.report = report.text;
   if (mood === 'completed') state.detail = 'Done';
   else if (mood === 'failed') state.detail = 'Stopped with an error';
   else {
-    const percent = main?.meta.progressPercent;
-    if (percent !== undefined) state.progress = Math.min(100, Math.max(0, Math.round(percent)));
+    const progress = main && (main.meta.status === 'running' || main.meta.status === 'waiting') ? progressOf(main.meta) : undefined;
+    if (progress !== undefined) state.progress = progress;
     if (mood === 'waiting') state.detail = question ?? 'Needs your answer';
     else if (main) {
-      const actor = busyAgent(main, session.agents);
-      const item = liveItem(actor.items);
+      const actor = latestWorker ?? main.meta;
+      const item = latestWorker ? workerItem : actor.status === 'running' ? liveItem(main.items) : undefined;
       const activity = activityOf(item, workers);
       // `meta.activity` is a sentence, or a bare tool name, which says less than the label.
-      const own = activity === 'thinking' && /^[A-Z]/.test(actor.meta.activity) ? actor.meta.activity : LABELS[activity];
+      const own = activity === 'thinking' && actor.status === 'running' && /^[A-Z]/.test(actor.activity) ? actor.activity : LABELS[activity];
       const detail = (item?.kind === 'tool' && item.intent) || own;
       state.activity = activity;
       state.detail = concise(detail);
     }
   }
   return state;
+}
+
+function sessionProgress({ id, mood, title, detail, workers, activity, progress }: CompanionRow): CompanionProgress {
+  return { sessionId: id, mood, title, detail, workers, activity, progress };
 }
 
 /** Finished after the user last looked. A run the user stopped is not news. */
@@ -204,9 +292,17 @@ export function companionState(sessions: Iterable<CompanionSession>, seenAt: num
   }
   if (!visible.length) return { state: { mood: 'idle', title: '', detail: '', workers: 0, others: 0 } };
   visible.sort((a, b) => b.rank - a.rank || b.session.updatedAt - a.session.updatedAt);
-  const rows = visible.map(({ session, mood }) => describe(session, mood));
+  const companions: CompanionProgress[] = [];
+  const workerLimit = visible[0]!.mood !== 'running' ? 0 : active > 1 ? 1 : 2;
+  const rows = visible.map(({ session, mood }) => describe(session, mood, companions, workerLimit));
   const { id, mood, title, detail, workers, activity, progress } = rows[0]!;
-  return { state: { mood, title, detail, workers, activity, progress, others: Math.max(0, active - 1), sessions: rows }, sessionId: id };
+  const state: CompanionState = { mood, title, detail, workers, activity, progress, others: Math.max(0, active - 1), sessions: rows };
+  if (mood === 'running' && (active > 1 || workers > 1)) {
+    if (active > 1) companions.unshift(sessionProgress(rows[1]!));
+    if (active > 2 && companions.length < 2) companions.push(sessionProgress(rows[2]!));
+    state.companions = companions;
+  }
+  return { state, sessionId: id };
 }
 
 /** `position`, moved as little as needed for the whole window to be inside `area`. */

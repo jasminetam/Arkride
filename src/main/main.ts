@@ -295,6 +295,7 @@ const host: SessionHost = {
     return webui();
   },
   quota: () => refreshQuotaAgain(),
+  pet: (live, agent, signal) => companion?.events?.observe(live, agent, signal),
   push(id, state, agents) {
     push({ type: 'session', id, state, agents });
     orbit?.push(id, state, agents.main);
@@ -597,7 +598,10 @@ function finalizeStep(sessionId: string, reviewed: string[], revision?: string, 
     if (applied.status === 'conflicts') {
       const conflicts = await workspaces.update(project, sessionId, workspace);
       sessions.get(sessionId)?.refreshGit();
-      if (conflicts.length) return { status: 'conflicts', files: conflicts };
+      if (conflicts.length) {
+        companion?.events?.observe(session(sessionId), 'main', 'conflict');
+        return { status: 'conflicts', files: conflicts };
+      }
       applied = await workspaces.apply(project, sessionId, workspace);
       if (applied.status === 'conflicts') throw new Error(`Nothing was changed: the project keeps changing ${applied.files.join(', ')}. Finalize again.`);
     }
@@ -802,6 +806,7 @@ async function mergeTool({ record }: Session, { action, session: sourceId, merge
       ? ` Since you last took it, that session changed: ${changed.join(', ')}. The merge does not remove what it has undone since then: compare each with \`git diff ${previous} ${revision} -- ':(top)<path>'\` and take out of your copy what it no longer has.`
       : '';
     if (!conflicts.length) return `Merged cleanly into your copy.${since}`;
+    companion?.events?.observe(session(id), 'main', 'conflict');
     return `Merged into your copy, with conflicts in (paths from the repository root): ${conflicts.join(', ')}. Conflict markers are now in them: above \`=======\` is your copy, below it the session's. Resolve them keeping the intent of both, before taking another session. A file without markers was not combined (binary, or deleted on one side) and holds one side whole; the session's version is \`git show ${revision}:<path>\`.${since}`;
   }
 
@@ -1168,6 +1173,7 @@ const handlers = {
     sessions.get(sessionId)?.refreshGit();
     if (conflicts.length) {
       const live = session(sessionId);
+      companion?.events?.observe(live, 'main', 'conflict');
       void live.prompt(conflictPrompt(conflicts)).catch(error => live.report(error));
     }
     return conflicts;
@@ -1557,6 +1563,9 @@ function createWindow() {
     companion?.destroy();
   });
   window.on('focus', () => companion?.seen());
+  window.on('blur', () => companion?.refresh());
+  window.on('move', () => companion?.follow());
+  window.on('resize', () => companion?.follow());
   window.once('ready-to-show', () => window?.show());
   window.on('focus', refreshStaleQuota);
   window.on('show', refreshStaleQuota);
@@ -1667,10 +1676,12 @@ else {
       applyOrbit();
       companion = new companions!.Companion({
         enabled: () => !quitting && !!window && store.data.settings.companion === true,
+        mainWindow: () => window,
         sessions: () =>
           [...sessions.values()].map(live => ({
             id: live.record.id,
             title: live.record.title,
+            project: live.record.projectId,
             updatedAt: live.record.updatedAt,
             needsInput: live.needsInput,
             busy: live.isBusy,
@@ -1682,6 +1693,8 @@ else {
             suggestions: live.record.suggestions,
           })),
         focused: () => !!window?.isFocused(),
+        saveTodo: (id, text) => handlers.chooseItem(id, { source: '', text }, 'todo'),
+        advise: (id, requestId, value) => handlers.answer(id, requestId, { value }),
         open(sessionId) {
           reveal();
           // The click was on another window of ours; macOS does not bring the app forward for that.
