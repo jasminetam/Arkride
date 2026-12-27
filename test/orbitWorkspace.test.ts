@@ -174,6 +174,46 @@ test('the workspace names projects without folders or settings, and is sent agai
   assert.deepEqual((await ask('/workspace', { since: revision })).progress, { s1: 50 });
 });
 
+test('Orbit workspace and session revisions exclude private account routing', async t => {
+  const { app, ask } = await fixture(t);
+  const { revision } = await ask('/workspace');
+  const session = await ask('/session', { id: 's1' });
+  const routing = {
+    preferredAccounts: { demo: { email: 'private@example.test', accountId: 'private-id' } },
+    disabledAccounts: { demo: ['private-disabled'] },
+    fallbackModels: [],
+  };
+  app.sessions[0]!.routing = routing;
+  app.settings.defaults = { ...assignment, routing };
+  app.settings.disabledAccounts = { demo: ['private-global'] };
+  assert.deepEqual(await ask('/workspace', { since: revision }), { revision, unchanged: true });
+  assert.deepEqual(await ask('/session', { id: 's1', since: session.revision }), { revision: session.revision, unchanged: true });
+  for (const path of ['/workspace', '/session']) assert.doesNotMatch(JSON.stringify(await ask(path, { id: 's1' })), /routing|disabledAccounts|private/);
+});
+
+test('Orbit cannot inject or clear disabled accounts through creation, model changes or prompts', async t => {
+  const { app, view, act, calls } = await fixture(t);
+  app.sessions[0]!.routing = { preferredAccounts: {}, disabledAccounts: { demo: ['desktop-only'] }, fallbackModels: [] };
+  view.agents.push({ meta: meta('w1'), items: [] });
+  const disabledAccounts = { demo: ['phone'] };
+  const injected = { disabledAccounts, routing: { disabledAccounts } };
+  const draft = { ...assignment, ...injected, planner: { ...assignment.planner, ...injected }, workers: [{ ...assignment.workers[0], ...injected }] };
+  const fields = { id: 's1', ...injected, routing: { disabledAccounts: {} } };
+  assert.deepEqual(await act('createSession', { projectId: 'p1', assignment: draft, prompt: 'Start', ...injected }), { result: null });
+  assert.deepEqual(await act('assign', { ...draft, ...fields, workersOff: false }), { result: null });
+  assert.deepEqual(await act('switchWorkerModel', { ...fields, agent: 'w1', model: 'demo/small' }), { result: null });
+  assert.deepEqual(await act('prompt', { ...fields, text: 'Continue', queue: true }), { result: null });
+  assert.deepEqual(await act('messageWorker', { ...fields, agent: 'w1', text: 'Review' }), { result: null });
+  assert.deepEqual(calls, [
+    ['createSession', 'p1', { ...assignment, workersOff: undefined, isolated: undefined }, 'Start', []],
+    ['assign', 's1', assignment.planner, assignment.workers, false],
+    ['switchWorkerModel', 's1', 'w1', 'demo/small'],
+    ['prompt', 's1', 'Continue', [], true],
+    ['messageWorker', 's1', 'w1', 'Review', [], false],
+  ]);
+  assert.deepEqual(app.sessions[0]!.routing.disabledAccounts, { demo: ['desktop-only'] });
+});
+
 test('the global worker limit accepts only 1–5 or auto and changes the workspace revision', async t => {
   const { app, answers, calls, ask, act, refused } = await fixture(t);
   answers.setMaxWorkers = value => {

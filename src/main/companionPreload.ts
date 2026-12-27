@@ -6,6 +6,7 @@ const bridge: CompanionBridge = {
   ready: () => ipcRenderer.send('companion:ready'),
   open: sessionId => ipcRenderer.send('companion:open', sessionId),
   dock: mode => ipcRenderer.send('companion:dock', mode),
+  sessionSize: size => ipcRenderer.send('companion:sessionSize', size),
   roam: favourite => ipcRenderer.send('companion:roam', favourite),
   draft: async (text, files, sessionId) =>
     ipcRenderer.invoke(
@@ -16,6 +17,7 @@ const bridge: CompanionBridge = {
     ),
   saveTodo: (sessionId, text) => ipcRenderer.invoke('companion:saveTodo', sessionId, text),
   advise: (sessionId, requestId, value) => ipcRenderer.invoke('companion:advise', sessionId, requestId, value),
+  sendSuggestions: (sessionId, suggestions) => ipcRenderer.invoke('companion:sendSuggestions', sessionId, suggestions),
   editing: active => ipcRenderer.send('companion:editing', active),
   hide: () => ipcRenderer.send('companion:hide'),
   move: (dx, dy) => ipcRenderer.send('companion:move', dx, dy),

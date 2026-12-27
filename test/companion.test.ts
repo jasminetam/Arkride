@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { clampCompanion, companionAnswer, type CompanionSession, companionState } from '../src/shared/companion.ts';
+import { clampCompanion, companionAnswer, type CompanionSession, companionState, companionSuggestionsPrompt } from '../src/shared/companion.ts';
 import type { AgentMeta, Item, Status, UiRequest } from '../src/shared/types.ts';
 
 function agent(id: string, status: Status, items: Item[] = [], meta: Partial<AgentMeta> = {}) {
@@ -172,6 +172,22 @@ test('advice rejects stale, protected and unsupported questions, even when their
   assert.equal(companionAnswer(choices, choices, 'q', 'other'), 'other');
   select.options![1] = 'new';
   assert.throws(() => companionAnswer(choices, row([select]), 'q', 'example'), /changed/);
+});
+
+test('send all accepts only the same complete list from the displayed and still idle session', () => {
+  const suggestions = ['Check the layout', 'Update the tests'];
+  const row = (change: Partial<CompanionSession> = {}) => companionState([{ ...finished('s', 'completed', 10), suggestions, ...change }], 0).state.sessions![0]!;
+  const shown = row();
+  assert.equal(companionSuggestionsPrompt(shown, row(), [...suggestions]), '1. Check the layout\n2. Update the tests');
+  for (const ideas of [null, 'prompt', [suggestions[0]], [...suggestions, 'extra'], suggestions.toReversed(), ['other', suggestions[1]]]) {
+    assert.throws(() => companionSuggestionsPrompt(shown, row(), ideas), /no longer available/);
+  }
+  for (const current of [row({ id: 'other' }), row({ busy: true }), row({ needsInput: true }), row({ requests: [{ id: 'q', method: 'confirm' }] }), row({ suggestions: suggestions.toReversed() })]) {
+    assert.throws(() => companionSuggestionsPrompt(shown, current, suggestions), /no longer available/);
+    assert.throws(() => companionSuggestionsPrompt(current, shown, suggestions), /no longer available/);
+  }
+  const single = row({ suggestions: ['Only one'] });
+  assert.throws(() => companionSuggestionsPrompt(single, single, single.suggestions), /no longer available/);
 });
 
 test('finished sessions show outstanding checks, todo status, suggestions and the latest report for that run', () => {

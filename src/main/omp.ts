@@ -8,6 +8,7 @@ import type { CommandInfo, ModelInfo, ModelList, QuotaAccount, QuotaWindow } fro
 import { listAccounts, withKeys } from './accountAccess.ts';
 import { identityOf, selects } from './accountPriority.ts';
 import { FrameDecoder } from './frames.ts';
+import { isExecutable } from './setup.ts';
 import type { Frame, RawCommand } from './wire.ts';
 
 const bunBin = (env: NodeJS.ProcessEnv, home: string) => env.BUN_INSTALL_BIN || join(env.BUN_INSTALL || join(home, '.bun'), 'bin');
@@ -19,7 +20,7 @@ export function findOmp(configured: string, platform = process.platform, env = p
   if (configured) return configured;
   if (platform !== 'win32') {
     const folders = [env.PI_INSTALL_DIR, ...(env.PATH ?? '').split(delimiter), ...macFolders(env, home)];
-    const folder = folders.find(folder => folder && existsSync(join(folder, 'omp')));
+    const folder = folders.find(folder => folder && isExecutable(join(folder, 'omp')));
     return folder ? join(folder, 'omp') : 'omp';
   }
   const installed = join(env.PI_INSTALL_DIR || join(env.LOCALAPPDATA ?? '', 'omp'), 'omp.exe');

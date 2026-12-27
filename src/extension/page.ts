@@ -1,3 +1,5 @@
+import type { BrowserToolArgs } from '../shared/browser.ts';
+
 export interface Spot {
   x: number;
   y: number;
@@ -6,15 +8,18 @@ export interface Spot {
 }
 
 export interface PageApi {
-  read(): string;
+  read(frame?: string): string;
+  resolveRef(selector: string, frame?: string): string;
+  /** A null result means a wait condition is not satisfied yet. */
+  dom(args: BrowserToolArgs): string | null;
   viewport(): { width: number; height: number };
   /** Scrolls the element into view; throws when a click would not reach it. */
-  locate(ref: string): Promise<Spot>;
+  locate(ref: string, alignCursor?: boolean): Promise<Spot>;
   /** Focuses the field and selects its text, so that typing replaces it. */
   selectText(ref: string): void;
   /** Picks an option of a native dropdown, whose list is not part of the page. Returns what is chosen now. */
   choose(ref: string, option: string): string;
-  moveCursor(x: number, y: number): Promise<void>;
+  moveCursor(x: number, y: number, instant?: boolean): Promise<void>;
   pressCursor(x: number, y: number): void;
   showCursor(shown: boolean): void;
   activity(label: string | null): void;
@@ -152,28 +157,58 @@ export function installPage() {
     return states;
   }
 
-  function describe(element: Element) {
+  function reference(element: Element) {
     let ref = refOf.get(element);
     if (!ref) {
       ref = `e${++lastRef}`;
       refOf.set(element, ref);
       refs.set(ref, new WeakRef(element));
     }
+    return ref;
+  }
+
+  function describe(element: Element) {
+    const ref = reference(element);
     const value = fieldValue(element);
     const states = statesOf(element);
     const options = tagOf(element) === 'select' ? ` options=(${optionsOf(element)})` : '';
     return `${ref} ${roleOf(element)} ${JSON.stringify(nameOf(element))}${value === undefined ? '' : ` value=${JSON.stringify(short(value, 200))}`}${options}${states.length ? ` [${states.join(', ')}]` : ''}`;
   }
 
-  function read() {
-    const texts = [document.body?.innerText ?? ''];
+  function pageDocument(frame?: string) {
+    if (!frame) return document;
+    const frames = [...document.querySelectorAll('iframe')];
+    let match = frames.find(item => item.name === frame || item.src === frame);
+    if (!match) {
+      try {
+        match = frames.find(item => item.matches(frame));
+      } catch {
+        // A URL fragment need not be a valid selector.
+      }
+      match ??= frames.find(item => item.src.includes(frame));
+    }
+    if (!match) throw new Error('Frame not found. Use frames to list the page frames.');
+    if (!match.contentDocument) throw new Error('The frame is cross-origin. Use a screenshot and viewport coordinates.');
+    return match.contentDocument;
+  }
+
+  function resolveRef(selector: string, frame?: string) {
+    const element = pageDocument(frame).querySelector(selector);
+    if (!element || element === layer?.host) throw new Error('No element matches the selector.');
+    return reference(element);
+  }
+
+  function read(frame?: string) {
+    const doc = pageDocument(frame);
+    const view = doc.defaultView!;
+    const texts = [doc.body?.innerText ?? ''];
     const elements: string[] = [];
     const frames: string[] = [];
     let found = 0;
-    for (const element of walk(document)) {
+    for (const element of walk(doc)) {
       // innerText leaves shadow trees out.
       for (const child of element.shadowRoot?.children ?? []) {
-        if (child instanceof HTMLElement && !['style', 'script', 'template'].includes(tagOf(child)) && child.checkVisibility()) texts.push(child.innerText);
+        if ('innerText' in child && !['style', 'script', 'template'].includes(tagOf(child)) && child.checkVisibility()) texts.push((child as HTMLElement).innerText);
       }
       if (tagOf(element) === 'iframe') {
         if (visible(element)) frames.push(short(element.getAttribute('title') || element.getAttribute('name') || (element as HTMLIFrameElement).src || 'unnamed', 200));
@@ -186,9 +221,9 @@ export function installPage() {
       .join('\n')
       .replace(/\n{3,}/g, '\n\n');
     return [
-      `Title: ${short(document.title, 300)}`,
-      `URL: ${location.href}`,
-      `Viewport: ${innerWidth}x${innerHeight}, scrolled to ${Math.round(scrollY)} of ${Math.max(0, document.documentElement.scrollHeight - innerHeight)}`,
+      `Title: ${short(doc.title, 300)}`,
+      `URL: ${doc.URL}`,
+      `Viewport: ${view.innerWidth}x${view.innerHeight}, scrolled to ${Math.round(view.scrollY)} of ${Math.max(0, doc.documentElement.scrollHeight - view.innerHeight)}`,
       '',
       'Text:',
       text.slice(0, MAX_TEXT),
@@ -201,15 +236,22 @@ export function installPage() {
     ].join('\n');
   }
 
-  function find(ref: string) {
+  function referenced(ref: string) {
     const element = refs.get(ref)?.deref();
-    if (!element?.isConnected) throw new Error(`${ref} is no longer on the page. Read it again.`);
+    if (!element?.isConnected) return;
+    const doc = element.ownerDocument;
+    if (doc === document || doc.defaultView?.frameElement?.isConnected) return element;
+  }
+
+  function find(ref: string) {
+    const element = referenced(ref);
+    if (!element) throw new Error(`${ref} is no longer on the page. Read it again.`);
     return element;
   }
 
   /** What a click at the position reaches, shadow roots included. The cursor lets clicks through, so it is never that. */
-  function hitAt(x: number, y: number) {
-    let hit = document.elementFromPoint(x, y);
+  function hitAt(x: number, y: number, doc = document) {
+    let hit = doc.elementFromPoint(x, y);
     while (hit?.shadowRoot) {
       const inner = hit.shadowRoot.elementFromPoint(x, y);
       if (!inner || inner === hit) break;
@@ -226,28 +268,45 @@ export function installPage() {
     return false;
   }
 
-  async function locate(ref: string): Promise<Spot> {
+  /** Hit tests use frame-local coordinates; the visible cursor and mouse use the outer viewport. */
+  function center(element: Element, box: DOMRect | null) {
+    const view = element.ownerDocument.defaultView!;
+    const frame = view === window ? null : (view.frameElement as HTMLIFrameElement | null);
+    const bounds = frame?.getBoundingClientRect();
+    const scaleX = frame && bounds ? bounds.width / frame.offsetWidth : 1;
+    const scaleY = frame && bounds ? bounds.height / frame.offsetHeight : 1;
+    const dx = frame && bounds ? bounds.left + frame.clientLeft * scaleX : 0;
+    const dy = frame && bounds ? bounds.top + frame.clientTop * scaleY : 0;
+    const left = Math.max(0, box?.left ?? 0, -dx / scaleX);
+    const right = Math.min(view.innerWidth, box?.right ?? 0, (innerWidth - dx) / scaleX);
+    const top = Math.max(0, box?.top ?? 0, -dy / scaleY);
+    const bottom = Math.min(view.innerHeight, box?.bottom ?? 0, (innerHeight - dy) / scaleY);
+    if (!(left < right && top < bottom)) throw new Error('The target cannot be scrolled into view.');
+    const localX = (left + right) / 2;
+    const localY = (top + bottom) / 2;
+    return { x: dx + localX * scaleX, y: dy + localY * scaleY, localX, localY, frame };
+  }
+
+  async function locate(ref: string, alignCursor = false): Promise<Spot> {
+    const aimed = alignCursor ? position : undefined;
     const element = find(ref);
     const label = `${ref} ${roleOf(element)} ${JSON.stringify(nameOf(element))}`;
     if (!visible(element)) throw new Error(`${label} is hidden`);
     element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
     await sleep(50);
-    if (!element.isConnected) throw new Error(`${ref} is no longer on the page. Read it again.`);
+    if (referenced(ref) !== element) throw new Error(`${ref} is no longer on the page. Read it again.`);
     // A link over two lines has a box for each; the box around both has gaps.
     const box = [...element.getClientRects()].reduce<DOMRect | null>((best, rect) => (best && best.width * best.height >= rect.width * rect.height ? best : rect), null);
-    const left = Math.max(0, box?.left ?? 0);
-    const right = Math.min(innerWidth, box?.right ?? 0);
-    const top = Math.max(0, box?.top ?? 0);
-    const bottom = Math.min(innerHeight, box?.bottom ?? 0);
-    if (left >= right || top >= bottom) throw new Error(`${label} cannot be scrolled into view`);
-    const x = (left + right) / 2;
-    const y = (top + bottom) / 2;
+    const { x, y, localX, localY, frame } = center(element, box);
     avoidActivity(x, y);
-    const hit = hitAt(x, y);
+    if (frame && hitAt(x, y) !== frame) throw new Error('The frame is covered or outside the viewport.');
+    const hit = hitAt(localX, localY, element.ownerDocument);
     if (!isInside(hit, [element, ...((element as HTMLInputElement).labels ?? [])])) {
       const cover = hit ? `<${tagOf(hit)}${hit.id ? ` id="${short(hit.id, 60)}"` : ''}> ${JSON.stringify(nameOf(hit))}` : 'something outside the page';
       throw new Error(`${label} is covered by ${cover}`);
     }
+    // The target can move during the glide. Never revive a stopped or superseded cursor.
+    if (aimed && aimed === position && (aimed.x !== x || aimed.y !== y)) positionCursor(x, y);
     return { x, y, label };
   }
 
@@ -256,14 +315,14 @@ export function installPage() {
     let element: Element | null = find(ref);
     if (!isText(element)) {
       // The click may have moved the focus into the field this element stands for.
-      element = document.activeElement;
+      element = element.ownerDocument.activeElement;
       while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
       if (!isText(element)) throw new Error(`${ref} is not a text field`);
     }
     const field = element as HTMLInputElement;
     if (field.disabled || field.readOnly) throw new Error(`${ref} cannot be edited`);
     field.focus();
-    if (isEditable(field)) getSelection()?.selectAllChildren(field);
+    if (isEditable(field)) field.ownerDocument.getSelection()?.selectAllChildren(field);
     else field.select();
   }
 
@@ -274,13 +333,168 @@ export function installPage() {
     const option = options.find(entry => short(entry.label) === short(wanted)) ?? options.find(entry => entry.value === wanted);
     if (!option) throw new Error(`${ref} has no option ${JSON.stringify(wanted)}. It has: ${optionsOf(element, 200)}`);
     if (element.matches(':disabled') || option.matches(':disabled')) throw new Error(`${ref} cannot be set to ${JSON.stringify(wanted)}: it is disabled`);
-    element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-    element.focus();
+    if (position) pressCursor(position.x, position.y);
+    element.focus({ preventScroll: true });
     if (element.multiple || !option.selected) {
       option.selected = !option.selected;
       for (const type of ['input', 'change']) element.dispatchEvent(new Event(type, { bubbles: true }));
     }
     return fieldValue(element)!;
+  }
+
+  function markdown(root: Element) {
+    let result = '';
+    function visit(node: Node) {
+      if (result.length >= MAX_TEXT) return;
+      if (node.nodeType === Node.TEXT_NODE) {
+        result += (node.nodeValue ?? '').slice(0, MAX_TEXT).replace(/\s+/g, ' ');
+        return;
+      }
+      if (node.nodeType !== Node.ELEMENT_NODE) return;
+      const element = node as HTMLElement;
+      const tag = tagOf(element);
+      if (element.hidden || ['script', 'style', 'template', 'noscript'].includes(tag) || isSecret(element)) return;
+      const heading = /^h[1-6]$/.test(tag);
+      const block = heading || ['li', 'p', 'div', 'br', 'section', 'tr', 'article', 'blockquote'].includes(tag);
+      if (block) result += '\n';
+      if (heading) result += `${'#'.repeat(Number(tag[1]))} `;
+      if (tag === 'li') result += '- ';
+      const link = tag === 'a' && (element as HTMLAnchorElement).href;
+      if (link) result += '[';
+      for (let child = node.firstChild; child && result.length < MAX_TEXT; child = child.nextSibling) visit(child);
+      if (link) result += `](${link.slice(0, MAX_TEXT)})`;
+      if (block) result += '\n';
+    }
+    visit(root);
+    return result.trim().replace(/\n{3,}/g, '\n\n');
+  }
+
+  function checked(element: Element) {
+    return element.matches(':checked, [aria-checked=true]');
+  }
+
+  function inspect(element: HTMLElement, { field, name }: BrowserToolArgs): string {
+    switch (field) {
+      case 'html': {
+        const copy = element.cloneNode(true) as HTMLElement;
+        if (copy.matches('script, style, template, iframe[srcdoc]')) return '';
+        for (const node of copy.querySelectorAll('script, style, template, iframe[srcdoc]')) node.remove();
+        if (isSecret(copy)) copy.removeAttribute('value');
+        for (const input of copy.querySelectorAll('input')) if (isSecret(input)) input.removeAttribute('value');
+        return copy.outerHTML;
+      }
+      case 'markdown':
+        return markdown(element);
+      case 'value':
+        return fieldValue(element) ?? '';
+      case 'attr':
+        if (name!.toLowerCase() === 'srcdoc' || (isSecret(element) && name!.toLowerCase() === 'value')) return '(hidden)';
+        return element.getAttribute(name!) ?? '';
+      case 'box':
+        return JSON.stringify(element.getBoundingClientRect());
+      case 'styles': {
+        const style = element.ownerDocument.defaultView!.getComputedStyle(element);
+        const values: Record<string, string> = {};
+        let remaining = MAX_TEXT - 2;
+        for (const key of style) {
+          const value = style.getPropertyValue(key);
+          remaining -= JSON.stringify(key).length + JSON.stringify(value).length + 2;
+          if (remaining < 0) break;
+          values[key] = value;
+        }
+        return JSON.stringify(values);
+      }
+      case 'visible':
+        return String(visible(element));
+      case 'enabled':
+        return String(!element.matches(':disabled, [aria-disabled=true]'));
+      case 'checked':
+        return String(checked(element));
+      case 'aria':
+        return JSON.stringify({ role: roleOf(element), name: nameOf(element), states: statesOf(element) });
+      default:
+        return element.innerText ?? element.textContent ?? '';
+    }
+  }
+
+  function fill(element: HTMLElement, value: string) {
+    if (element.matches(':disabled, [aria-disabled=true], [readonly]')) throw new Error('The field cannot be edited.');
+    const field = element as HTMLInputElement;
+    const editable = isEditable(element);
+    if (!editable && tagOf(field) !== 'textarea' && (tagOf(field) !== 'input' || ['hidden', 'file', 'checkbox', 'radio', 'button', 'submit', 'reset', 'image'].includes(field.type))) {
+      throw new Error('The target is not an editable field.');
+    }
+    element.focus({ preventScroll: true });
+    if (editable) element.innerText = value;
+    else {
+      const previous = field.value;
+      field.value = value;
+      if (field.value !== value.replace(/\r\n?/g, '\n')) {
+        field.value = previous;
+        throw new Error('The field did not accept the requested value.');
+      }
+    }
+    element.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertReplacementText' }));
+    element.dispatchEvent(new Event('change', { bubbles: true }));
+    return 'Filled the field.';
+  }
+
+  function dom(args: BrowserToolArgs) {
+    const { action, ref, selector, frame, text, url, state = 'visible' } = args;
+    const doc = pageDocument(frame);
+    if (action === 'pushState') {
+      const next = new URL(url!, doc.URL);
+      if (!['http:', 'https:'].includes(next.protocol) || next.origin !== doc.location.origin) throw new Error('pushState requires a same-origin web address.');
+      const history = doc.defaultView!.history;
+      history.pushState(history.state, '', next.href);
+      return 'Updated the history URL.';
+    }
+    if (action === 'wait' && url !== undefined) return doc.URL.includes(url) ? 'URL matched.' : null;
+    if (action === 'wait' && text !== undefined) return doc.body?.innerText.includes(text) ? 'Text appeared.' : null;
+
+    const target = ref ? referenced(ref) : selector ? doc.querySelector(selector) : doc.body;
+    const element = target?.isConnected && target !== layer?.host && (!frame || target.ownerDocument === doc) ? (target as HTMLElement) : null;
+    if (action === 'wait') {
+      const matches = state === 'attached' || state === 'detached' ? !!element : !!element && visible(element);
+      return matches === (state === 'attached' || state === 'visible') ? `Target is ${state}.` : null;
+    }
+    if (action === 'inspect') {
+      if (args.field === 'count') {
+        if (!selector) return element ? '1' : '0';
+        const nodes = doc.querySelectorAll(selector);
+        return String(nodes.length - (layer?.host.ownerDocument === doc && layer.host.matches(selector) ? 1 : 0));
+      }
+      if (!element && args.field === 'visible') return 'false';
+      if (element) return inspect(element, args).slice(0, MAX_TEXT);
+    }
+    if (!element) throw new Error('No matching target. Read the page again.');
+    element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    if (action === 'scrollIntoView') return 'Scrolled the target into view.';
+    if (!visible(element)) throw new Error('The target is hidden.');
+    if (action === 'highlight') {
+      element.animate({ outline: ['3px solid #a78bfa', '3px solid #a78bfa', '3px solid transparent'], outlineOffset: '3px' }, 2000);
+      return 'Highlighted the target.';
+    }
+    const { x, y } = center(element, element.getBoundingClientRect());
+    pressCursor(x, y);
+    if (action === 'fill') return fill(element, text!);
+    if (action === 'focus') {
+      element.focus({ preventScroll: true });
+      if (!element.matches(':focus, :focus-within')) throw new Error('The target could not be focused.');
+      return 'Focused the target.';
+    }
+    if (action === 'check' || action === 'uncheck') {
+      if (!element.matches('input[type=checkbox], input[type=radio], [role=checkbox], [role=radio], [role=switch]')) throw new Error('The target is not checkable.');
+      const desired = action === 'check';
+      if (checked(element) !== desired) {
+        if (element.matches(':disabled, [aria-disabled=true]')) throw new Error('The target is disabled.');
+        if (!desired && element.matches('input[type=radio], [role=radio]')) throw new Error('Choose another radio button instead.');
+        element.click();
+        if (checked(element) !== desired) throw new Error('The target did not change its checked state.');
+      }
+      return desired ? 'Checked the target.' : 'Unchecked the target.';
+    }
+    throw new Error('Unsupported DOM action.');
   }
 
   let layer: { host: HTMLElement; surface: HTMLElement } | undefined;
@@ -420,7 +634,7 @@ export function installPage() {
 
   // The visible cursor
 
-  let cursor: { host: HTMLElement; arrow: SVGElement; ring: HTMLElement } | undefined;
+  let cursor: { host: HTMLElement; arrow: SVGElement; path: SVGElement; ring: HTMLElement } | undefined;
   let position: { x: number; y: number } | undefined;
   let fade: number | undefined;
   const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -436,10 +650,10 @@ export function installPage() {
       'position: absolute; left: -23px; top: -23px; width: 46px; height: 46px; box-sizing: border-box; border: 3px solid #a78bfa; border-radius: 50%; background: #a78bfa55; box-shadow: 0 0 0 2px white, 0 1px 7px #23174499; opacity: 0;';
     const svg = 'http://www.w3.org/2000/svg';
     const arrow = document.createElementNS(svg, 'svg');
-    arrow.setAttribute('viewBox', '3 2 24 24');
+    arrow.setAttribute('viewBox', '0 0 24 24');
     arrow.style.cssText = 'position: absolute; left: 0; top: 0; width: 32px; height: 32px; transform-origin: 0 0; overflow: visible; filter: drop-shadow(0 1px 2px #140b36cc);';
     const path = document.createElementNS(svg, 'path');
-    path.setAttribute('d', 'M3 2l0 17 4.6-4.3 3 6.8 3.2-1.4-3-6.6 6.2-.3z');
+    path.setAttribute('d', 'M0 0l0 17 4.6-4.3 3 6.8 3.2-1.4-3-6.6 6.2-.3z');
     path.setAttribute('fill', '#a78bfa');
     path.setAttribute('stroke', 'white');
     path.setAttribute('stroke-width', '1.6');
@@ -447,11 +661,13 @@ export function installPage() {
     arrow.append(path);
     host.append(ring, arrow);
     surface.append(host);
-    return { host, arrow, ring };
+    return { host, arrow, path, ring };
   }
 
   function removeCursor() {
     clearTimeout(fade);
+    window.removeEventListener('pagehide', removeCursor);
+    position = undefined;
     cursor?.host.remove();
     cursor = undefined;
     releaseLayer();
@@ -468,24 +684,29 @@ export function installPage() {
 
   function positionCursor(x: number, y: number) {
     const surface = mountLayer();
-    cursor ??= drawCursor(surface);
+    if (!cursor) {
+      cursor = drawCursor(surface);
+      window.addEventListener('pagehide', removeCursor);
+    }
     if (shown) avoidActivity(x, y);
     position = { x, y };
-    const { host, arrow, ring } = cursor;
+    const { host, arrow, path, ring } = cursor;
     for (const element of [host, arrow, ring]) {
       for (const animation of element.getAnimations()) animation.cancel();
     }
+    // Flip around the tip at viewport edges without moving the click or its ring.
+    path.setAttribute('transform', `scale(${x + 24 > innerWidth ? -1 : 1} ${y + 32 > innerHeight ? -1 : 1})`);
     arrow.style.transform = place(position);
     ring.style.transform = arrow.style.transform;
     fadeLater();
     return cursor;
   }
 
-  async function moveCursor(x: number, y: number) {
+  async function moveCursor(x: number, y: number, instant = false) {
     const from = position ?? { x: innerWidth / 2, y: innerHeight / 2 };
     const { arrow } = positionCursor(x, y);
     // The timer covers a background tab, where animations stand still.
-    if (!still()) await Promise.race([arrow.animate({ transform: [place(from), arrow.style.transform] }, { duration: 350, easing: 'cubic-bezier(.3, 0, .2, 1)' }).finished, sleep(500)]);
+    if (!instant && !still()) await Promise.race([arrow.animate({ transform: [place(from), arrow.style.transform] }, { duration: 350, easing: 'cubic-bezier(.3, 0, .2, 1)' }).finished, sleep(500)]);
   }
 
   function pressCursor(x: number, y: number) {
@@ -501,6 +722,8 @@ export function installPage() {
 
   globalThis.arkridePage = {
     read,
+    resolveRef,
+    dom,
     viewport: () => ({ width: innerWidth, height: innerHeight }),
     locate,
     selectText,

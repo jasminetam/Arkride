@@ -24,6 +24,9 @@ Open **Missions** in the title bar. Choose a project and session once, then swit
 A fresh setup starts with **Ask before any change** and **No workers**. Updates leave saved choices unchanged. Check both settings before starting a session: approval prompts cover the orchestrator only. If you enable workers, **omp workers run without asking**, even with **Ask before any change** selected.
 
 - **Any provider, chosen per role.** Pick a model and thinking level for the orchestrator and a set of models for the workers, across any providers omp is signed in to. You can also move a single worker to another model, including a stopped one. Each provider’s newest models appear first. Dates come from the [Models.dev](https://models.dev/) snapshot bundled with Arkride, not a live lookup. Prices are omp’s base input and output rates in USD per million tokens. Hover over a price for the per-token rates.
+- **Each session keeps its own choices.** New sessions copy the models, thinking levels, enabled and preferred accounts, and fallback models from Settings. Changing those defaults later leaves existing sessions alone. Each new prompt, including a suggestion or **Send all**, starts with the session’s choices, even after a fallback.
+- **Change accounts for one session.** In the message box, open **Session accounts and fallbacks**. Switch accounts on or off, choose which to try first, or set a fallback model and thinking level. These choices apply to the orchestrator and omp workers in this session only. Turning off the preferred account resets the preference to **Automatic** without signing you out of omp.
+- **Apply Settings to one session.** When the choices in the message box differ from Settings, click the **Apply Settings** icon to copy the current defaults into that session. Your draft, permissions and choice of project folder or isolated copy stay as they are. Nothing is sent.
 - **Running out of usage is handled.** Set a preferred account per provider, switch accounts off, and name fallback models. When the orchestrator is refused for usage, no model has any left and the reset time is known, Arkride waits and resumes its work by itself.
 - **Delegation has a ceiling.** With workers enabled, the orchestrator can start at most five new workers per message from you, reviewers included. You also choose how many work at the same time: Auto (the orchestrator decides, 1 to 3) or 1 to 5, and 1 by default. A number is never exceeded, and from 2 up it is also what the orchestrator is told to aim for when the work splits into that many parts; small tasks still get one worker, and questions none.
 - **Long tasks check in.** By default, each time a worker's task uses another 300,000 tokens, it is asked to finish the smallest version that passes its acceptance check or to report why it needs more. The message is visible in its pane, and it stops nothing. omp's own per-subagent request budget still applies underneath.
@@ -64,6 +67,8 @@ Turn on **Show the desktop companion** in **Settings → omp** (off by default, 
 **Open or draft.** Click the pet to open Arkride on the session it shows. Double-click or choose **Quick prompt** from its right-click menu to type a message. You can also drop up to 32 files from disk onto the pet. Check the destination, then press Enter or choose **Review in Arkride** to add the text and attachments to the unsent draft. Shift+Enter adds a line. With no session showing, the destination is the current Arkride composer. Finish setup and open a project first. Nothing sends until you send it in Arkride.
 
 **Check progress.** A question comes first, with a gentle wave. Otherwise you see work in progress, then a finish or failure since you last looked at Arkride. The most recent session wins a tie. Click the main card for the list. When workers or sessions run together, up to two more cards appear beside the pet, stacked on narrow screens. Click one to open its session details. Check verification requests, to-dos, suggestions, workers and the latest report. Choose **Draft to-do**, then **Save** to keep a task for later. Type an answer or select a choice, then **Send advice**. For approvals or secrets, choose **Open in Arkride**. Choose **Collapse** to return to the pet.
+
+**Resize the panel.** Choose **S**, **M** or **L** in the **Sessions** header. Arkride starts with medium (**M**) and remembers your choice. Only the expanded panel changes size. The pet and progress cards stay the same size.
 
 After at least a minute away from the Arkride window, returning to it briefly shows a summary when there’s news: unseen finishes and failures, current work and questions, and recent test results and commits. It’s a snapshot, not a full history. The pet celebrates without playing a sound.
 
@@ -179,13 +184,29 @@ Turn on **Page control** only when the orchestrator needs to read or operate pag
 
 In either composer, use **+** to pin multiple tabs from different windows. The tab button follows the active tab (off by default on desktop). Remove a chip to detach it. Each message includes the attached tabs' IDs, titles and addresses. A closed tab is not redirected to another page. Workers cannot use browser tabs.
 
+The orchestrator uses only the extension’s `browser_tab` tool for web pages, including searches on a search engine’s site. Workers send web questions back to the orchestrator. If the profile disconnects or **Page control** is off, web work stops. Reconnect the profile and enable **Page control** to continue. Server sessions have no extension: use Arkride desktop or paste the relevant text. There’s no fallback to direct downloads, command-line searches or another browser. This is an agent policy, not a network firewall.
+
+Tabs Arkride opens load in the background and are grouped automatically. Switch to one to watch the on-page cursor show where Arkride points. It doesn’t move your mouse pointer.
+
 While Arkride works on a page, a colored border and a bar show the current action. **Open Arkride** opens the side panel or, if the browser won’t open it, a full tab. **Stop** cancels pending browser actions and turns off **Page control** for every tab in this profile until you turn it back on. It doesn’t undo actions, stop the session or revoke workspace access.
 
 ![Browser action bar with the Stop button](images/browser-stop.png)
 
-The bar can disappear during navigation and can’t appear on pages that block extensions. You can turn off **Page control** from the panel or desktop Settings instead.
+The bar and cursor can disappear during navigation and can’t appear on pages that block extensions. You can turn off **Page control** from the panel or desktop Settings instead.
 
-The agent can read pages, click, type, press keys, scroll, pick from dropdowns, answer a page's dialogs and take screenshots, and it can open, show, reload, go back in and close tabs. It cannot upload files or run scripts in a page, and it reaches the content of an embedded frame only by position, from a screenshot.
+The agent can read pages, take screenshots, type, press keys, pick from dropdowns and answer page dialogs. It can hover, click once, twice or three times with the left, right or middle button, drag from an element or point to another point, and scroll horizontally, vertically or both at once. It can open, show, reload and close tabs and go back or forward in their history.
+
+- **Inspect and interact.** The agent can find elements by a reference from the latest page reading or a CSS selector. It can inspect text, Markdown, HTML, field values, attributes, matching counts, position, styles, accessibility and control states. It can wait for text, part of an address or an element to appear, disappear, become visible or hide (10 seconds by default, up to 15). It can focus, highlight, scroll to, check, uncheck or fill a control, hold and release keys or mouse buttons, and read a dialog before answering. It can add a same-origin history entry without loading a page.
+- **Frames and captures.** The agent can use an ID from the current frame list to read, inspect, wait, focus, check, uncheck, highlight, scroll to or fill elements in an HTTP or HTTPS frame, even one from another site. IDs can change after navigation. Same-origin frames also support lookup by selector, name or URL. Screenshots can cover the viewport, the full page or an element selected in the top document, as PNG or JPEG.
+- **Downloads.** Ask the agent to list downloads before triggering one. It sees only downloads observed in that tab since the debugger attached, not your browser history. It can wait for the next unreported completion or cancellation (10 seconds by default, up to 15), even if the download already finished.
+- **Layout and performance.** The agent can list viewport presets, set a temporary viewport size and reset it, and read layout and performance measurements. Changing the viewport doesn’t turn the browser into a real mobile device.
+- **Diagnostics.** Ask the agent to start reading console messages, errors or network requests before reproducing an issue. Capture starts on demand for that tab, not retroactively, and ends when the debugger disconnects. The agent can clear captured records. Even request metadata and console messages may contain sensitive information.
+- **Tab recording.** Give explicit permission to record the tab. Keep the viewport size fixed and avoid displaying sensitive information. The agent can start, check and stop a recording, or restart it and discard the previous footage. Stop to save a silent WebM file. Capture is limited to 4 frames per second, 60 seconds or 31 MiB of compressed footage, whichever limit is reached first.
+- **React diagnostics.** Save changes before enabling this: the tab reloads. The agent can inspect the component tree (up to 300 nodes), individual components, render counts since enabling and Suspense boundaries. Prop values are not included.
+- **WebMCP.** On supported pages the agent can list tools and their events. Calling a page tool can send data or change the site. Give explicit permission for the specific tool and arguments first. Turning on **Page control** alone is not consent. Available features depend on the browser and the site.
+- **Exports.** Save the page as a PDF or record a CPU profile, the tab’s performance timeline or a redacted network log (HAR). If Chrome’s debugger doesn’t expose `Profiler`, CPU profiling requires the page to opt into JS Self-Profiling with the `Document-Policy: js-profiling` response header. Stop recordings before disconnecting and stop a timeline before leaving the page. Each export returns a temporary local file path (up to 32 MiB per file). Copy files you want to keep and review them for private data before sharing.
+
+The agent cannot upload files or run arbitrary scripts in a page.
 
 Profiles reconnect after browser or desktop restarts. Reload an older unpacked extension once from the extensions page to grant the new **Native Messaging** and **alarms** permissions. A browser restart invalidates old tab IDs. Reattach those tabs before using them. Interrupted actions are not replayed.
 
@@ -219,7 +240,13 @@ What Arkride desktop does:
 - **Credentials.** Model provider credentials stay with omp. Arkride asks omp which accounts exist in order to show and select them. An Open WebUI API key is encrypted with Electron's `safeStorage`.
 - **Isolation.** The window runs sandboxed with context isolation.
 
-omp sends your prompts and the code it reads to the model providers you choose. Agents run commands with your permissions. Review [which agents ask for approval](#orchestrator-and-workers) and [what isolated copies separate](#isolated-sessions). See omp's [What leaves your machine](https://omp.sh/docs/privacy) page and Arkride’s [security policy](../SECURITY.md). Arkride has not had an independent security review.
+omp sends your prompts and the code it reads to the model providers you choose. By default, agents run commands with your permissions. Review [which agents ask for approval](#orchestrator-and-workers) and [what isolated copies separate](#isolated-sessions). See omp's [What leaves your machine](https://omp.sh/docs/privacy) page and Arkride’s [security policy](../SECURITY.md). Arkride has not had an independent security review.
+
+### Strict command isolation on Windows
+
+Set `ARKRIDE_NETWORK_SANDBOX=1` before launching Arkride desktop to opt in. Launch is refused with this setting outside Windows. Only the main agent can use `sandbox_command`; workers ask it to run commands. Each call starts a fresh `cmd.exe` in `System32` inside a Windows AppContainer with no capabilities and times out after 60 seconds. There’s no network access, persistent shell or grant to your project folder.
+
+Strict mode disables direct shell access, eval, language servers, the debugger, MCP and the Open WebUI assistant. It isolates commands, not the whole app: local file tools (`read`, `edit`, `write`), model provider connections and the browser relay remain outside the sandbox.
 
 ## Limitations
 

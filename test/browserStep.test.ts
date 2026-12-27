@@ -11,6 +11,13 @@ test('browser steps show a located target only after success, without the result
   assert.equal(browserStep({ args: { action: 'hover' }, output: 'Moved the mouse to e4 link "https://example.test". Now at https://example.test', status: 'done' }), 'Hovered');
 });
 
+test('drags show the source name without coordinates and forward never exposes history URLs', () => {
+  const output = 'Dragged e3 slider "Volume" to 45.5,21. Now at https://example.test/private';
+  assert.equal(browserStep({ args: { action: 'drag' }, output, status: 'running' }), 'Dragging');
+  assert.equal(browserStep({ args: { action: 'drag' }, output, status: 'done' }), 'Dragged “Volume”');
+  assert.equal(browserStep({ args: { action: 'forward' }, output, status: 'done' }), 'Went forward');
+});
+
 test('partial arguments, entered values and arbitrary output never become browser step labels', () => {
   const output = 'Clicked e5 button "private". Now at https://example.test';
   assert.equal(browserStep({ args: null, output, status: 'running' }), 'Browser tab');

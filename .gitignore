@@ -3,6 +3,7 @@ node_modules/
 dist/
 release/
 coverage/
+/ui-results/
 *.tsbuildinfo
 
 # Logs
@@ -23,6 +24,12 @@ logs/
 *.der
 *.jks
 *.keystore
+
+# Private desktop pairing and accidental heartbeat copies
+.devpair/
+/arkride.json
+/status.json
+/status.json.*.tmp
 
 # Folders that tools drop into the checkout
 NVIDIA Corporation/

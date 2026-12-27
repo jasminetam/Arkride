@@ -1,5 +1,6 @@
 import { type ReactNode, type RefObject, useEffect, useId, useRef, useState } from 'react';
-import { MAC } from './platform.ts';
+import { attachShortcut } from './composerShortcuts.ts';
+import { MAC, WEB } from './platform.ts';
 import { openSession, set, useStore } from './store.ts';
 
 interface FrameProps {
@@ -136,9 +137,10 @@ const HOTKEYS: [group: string, keys: [key: string, does: string][]][] = [
     [
       ['Enter', 'Send'],
       ['Shift+Enter', 'New line'],
-      ['Ctrl+Enter, Ctrl+Q', 'Queue until the current work is done'],
+      [MAC ? 'Cmd+Enter, Ctrl+Enter, Ctrl+Q' : 'Ctrl+Enter, Ctrl+Q', 'Queue until the current work is done'],
+      [MAC ? `${attachShortcut}, Ctrl+U` : attachShortcut, 'Add attachments'],
       ['Up, Down', 'Recall earlier messages, from the first or last line'],
-      ['Alt+Up', 'Take back the last queued message'],
+      [MAC ? 'Option+Up' : 'Alt+Up', 'Take back the last queued message'],
       ['/', 'List the commands'],
     ],
   ],
@@ -166,7 +168,7 @@ const HOTKEYS: [group: string, keys: [key: string, does: string][]][] = [
       ['Left, Right, Home, End', 'Switch tabs in a dialog'],
       ['Enter', 'Enlarge the focused picture'],
       ['Esc', 'Close a dialog or an enlarged picture'],
-      ...(MAC ? [['Cmd+Q', 'Quit Arkride'] as [string, string]] : []),
+      ...(MAC && !WEB ? [['Cmd+Q', 'Quit Arkride'] as [string, string]] : []),
     ],
   ],
 ];

@@ -18,8 +18,10 @@ import type {
 import { STALE_MS, workerChoices } from '../shared/workerChoices.ts';
 import { identityText, planName, PROVIDERS } from './accounts.ts';
 import { Composer } from './controls.tsx';
-import { ModelPicker } from './ModelPicker.tsx';
+import { SessionModels } from './SessionRouting.tsx';
+import { applyModelSettings } from './sessionPicker.ts';
 import { finalizable, mergedSessions, sidebarActivity, sidebarSessions } from './sessionOrder.ts';
+import { PeerSidebar } from './PeerSidebar.tsx';
 import { SidebarResizer } from './SidebarResizer.tsx';
 import { Icon, StatusGlyph } from './Icon.tsx';
 import { Markdown } from './Markdown.tsx';
@@ -199,7 +201,10 @@ function QuotaGroup({ account, current, asOf, error, now }: { account: QuotaAcco
   const name = PROVIDERS[provider] ?? provider;
   const readable = planName(plan);
   const full = identity ? identityText(identity) : email;
-  const off = useStore(state => !!account.key && !!state.app!.settings.disabledAccounts?.[provider]?.includes(account.key));
+  const off = useStore(state => {
+    const routing = state.app!.sessions.find(entry => entry.id === state.sessionId)?.routing;
+    return !!account.key && !!(routing ?? state.app!.settings).disabledAccounts?.[provider]?.includes(account.key);
+  });
   return (
     <section data-current={current}>
       <h4>
@@ -207,7 +212,7 @@ function QuotaGroup({ account, current, asOf, error, now }: { account: QuotaAcco
           {name}
           {readable && <span className="quota-plan">{readable}</span>}
           {off && (
-            <span className="quota-plan" title="Turned off in Settings › Accounts">
+            <span className="quota-plan" title="Turned off for the selected session or new session defaults">
               Off
             </span>
           )}
@@ -633,6 +638,7 @@ function Sidebar({ onLeave }: { onLeave?: () => void }) {
         {activitySection('Needs Input', activity.needsInput)}
         {activitySection('Unread', activity.unread)}
         {activitySection('Recently Completed', activity.completed)}
+        {app.peer && <PeerSidebar key={app.peer.name} peer={app.peer} />}
         {app.projects.map(project => {
           const entries = byProject.get(project.id) ?? [];
           const open = !folded.includes(project.id);
@@ -1048,15 +1054,7 @@ function Orchestrator({ info, session }: { info: SessionInfo; session: SessionSn
           onStop={meta.status === 'running' || resumeAt ? () => void call('abort', info.id) : undefined}
           suggestions={suggestions}
         >
-          <ModelPicker label="Orchestrator" value={info.planner} current={meta.model} allowDefault={false} onChange={planner => void call('assign', info.id, planner, info.workers, info.workersOff)} />
-          <ModelPicker
-            multiple
-            label="Workers"
-            value={info.workers}
-            onChange={workers => void call('assign', info.id, info.planner, workers, info.workersOff)}
-            off={!!info.workersOff}
-            onOffChange={workersOff => void call('assign', info.id, info.planner, info.workers, workersOff)}
-          />
+          <SessionModels assignment={info} onChange={({ planner, workers, workersOff, routing }) => void call('assign', info.id, planner, workers, workersOff, routing)} />
         </Composer>
         <StatusLine session={session} isolated={info.hasCopy} />
       </div>
@@ -1066,14 +1064,13 @@ function Orchestrator({ info, session }: { info: SessionInfo; session: SessionSn
 
 /** Moves a rate-limited omp worker to another of the workers' models; nothing changes until the button is pressed. */
 function SwitchModel({ sessionId, meta }: { sessionId: string; meta: AgentMeta }) {
-  const workers = useStore(state => state.app!.sessions.find(entry => entry.id === sessionId)?.workers);
+  const session = useStore(state => state.app!.sessions.find(entry => entry.id === sessionId));
   const models = useStore(state => state.models);
   const modelsError = useStore(state => state.modelsError);
   const quota = useStore(state => state.quota);
-  const disabled = useStore(state => state.app!.settings.disabledAccounts);
   const [picked, setPicked] = useState('');
   const [pending, setPending] = useState(false);
-  const choices = models && workerChoices(workers ?? [], meta.model, models, quota ?? undefined, disabled);
+  const choices = models && workerChoices(session?.workers ?? [], meta.model, models, quota ?? undefined, session?.routing?.disabledAccounts);
   const model = choices?.find(choice => choice.model === picked)?.model ?? choices?.[0]?.model;
   // A working one is in omp's backoff, which a new model does not cut short.
   const active = isActive(meta.status);
@@ -1278,14 +1275,12 @@ const APPROVALS: [Approval, string][] = [
 
 const NEEDS_SESSION = ['clear', 'btw', 'delete', 'fork', 'copy', 'open', 'queue'];
 
-function NewSession({ project, defaults }: { project: Project; defaults: Assignment }) {
-  const [assignment, setAssignment] = useState<Omit<Assignment, 'isolated'>>(() => {
-    const { isolated: _, ...rest } = defaults;
-    return rest;
-  });
+function NewSession({ project }: { project: Project }) {
+  const settings = useStore(state => state.app!.settings);
+  const [assignment, setAssignment] = useState<Assignment>(() => applyModelSettings(settings.defaults, settings));
   /** Follows Settings until it is switched here, for this session only. */
   const [switched, setSwitched] = useState<boolean>();
-  const isolated = switched ?? !!defaults.isolated;
+  const isolated = switched ?? !!settings.defaults.isolated;
   // There is nothing to clear, ask about or act on yet.
   const commands = useCommands().filter(command => !NEEDS_SESSION.includes(command.name));
   /** A session is being created; making its copy can take seconds. */
@@ -1322,15 +1317,7 @@ function NewSession({ project, defaults }: { project: Project; defaults: Assignm
         suggestionsBelow
         note={assignment.approval !== 'yolo' && !assignment.workersOff && <p className="faint">This covers the orchestrator. omp workers always run without asking.</p>}
       >
-        <ModelPicker label="Orchestrator" value={assignment.planner} allowDefault onChange={planner => setAssignment({ ...assignment, planner })} />
-        <ModelPicker
-          multiple
-          label="Workers"
-          value={assignment.workers}
-          onChange={workers => setAssignment({ ...assignment, workers })}
-          off={!!assignment.workersOff}
-          onOffChange={workersOff => setAssignment({ ...assignment, workersOff })}
-        />
+        <SessionModels assignment={assignment} onChange={setAssignment} />
         <select aria-label="Orchestrator permissions" value={assignment.approval} onChange={event => setAssignment({ ...assignment, approval: event.target.value as Approval })}>
           {APPROVALS.map(([value, label]) => (
             <option key={value} value={value}>
@@ -1479,7 +1466,7 @@ export function App() {
       <main className="stage" data-layout={shown}>
         {info && session && shown !== 'workers' && <Orchestrator key={info.id} info={info} session={session} />}
         {session && shown !== 'main' && <Workers session={session} />}
-        {!info && project && <NewSession key={project.id} project={project} defaults={app.settings.defaults} />}
+        {!info && project && <NewSession key={project.id} project={project} />}
         {!info && !project && (
           <section className="start">
             <h1>Add a project to begin</h1>

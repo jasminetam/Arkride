@@ -1,13 +1,16 @@
 import { Fragment, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { takesAttachments, UNAVAILABLE } from '../shared/commands.ts';
+import { suggestionsPrompt } from '../shared/suggestions.ts';
 import type { CommandInfo, ImageAttachment, QueuedMessage } from '../shared/types.ts';
 import { Icon } from './Icon.tsx';
 import { Menu } from './Menu.tsx';
 import { commandIcon } from './commandIcons.ts';
+import { attachShortcut, composerShortcut, queueShortcut } from './composerShortcuts.ts';
+import { MAC } from './platform.ts';
 import { outgoing, readText } from './attachments.ts';
 import { desktopTabs, TabButton, TabChips, TabRows, useAttachedTabs } from './BrowserTabs.tsx';
-import { beginSend, type DraftFile, editDraft, endSend, readDraft, subscribeDrafts } from './drafts.ts';
+import { beginSend, type Draft, type DraftFile, editDraft, endSend, readDraft, subscribeDrafts } from './drafts.ts';
 import { step } from './recall.ts';
 import { openSettings } from './Settings.tsx';
 import { errorText, recallFor, recordSent, set, useStore } from './store.ts';
@@ -103,7 +106,8 @@ interface ComposerProps {
 
 export function Composer(props: ComposerProps) {
   const { placeholder, sendLabel, autoFocus, disabled, onSend, onStop, active, queued, onUnqueue, commands, webui, usesTabs, draftKey, suggestions, suggestionsBelow, note, children } = props;
-  const { text, images, files, tabs, search } = useSyncExternalStore(subscribeDrafts, () => readDraft(draftKey));
+  const draft = useSyncExternalStore(subscribeDrafts, () => readDraft(draftKey));
+  const { text, images, files, tabs, search } = draft;
   /** The row the arrows chose; null while the user has not moved. */
   const [highlight, setHighlight] = useState<number | null>(null);
   const [closed, setClosed] = useState(false);
@@ -200,13 +204,15 @@ export function Composer(props: ComposerProps) {
     area.current!.setSelectionRange(value.length, value.length);
   };
 
-  const ready =
+  const canSend = ({ text, images, files, tabs }: Draft) =>
     !disabled && (text.trim() !== '' || images.length > 0 || files.length > 0 || tabs.length > 0) && images.every(image => image.data) && files.every(file => file.path || file.text !== undefined);
+  const ready = canSend(draft);
   const send = (queue: boolean) => {
-    if (!ready) return;
+    const current = readDraft(draftKey);
+    if (!canSend(current)) return;
     set({ error: '' });
     // A command that would not take the attachments goes bare, and they wait for the next message.
-    const bare = !webui && !takesAttachments(readDraft(draftKey).text.trim(), commands ?? []);
+    const bare = !webui && !takesAttachments(current.text.trim(), commands ?? []);
     const message = beginSend(draftKey, bare);
     const typed = message.text.trim();
     // The current tab is added to what is sent only, so a refused message does not pin it to the draft.
@@ -251,7 +257,24 @@ export function Composer(props: ComposerProps) {
 
   const ideas = !!suggestions?.length && (
     <div className="suggestions" role="group" aria-label="Suggestions">
-      {suggestionsBelow && <h2>Next ideas</h2>}
+      {(suggestionsBelow || suggestions.length > 1) && (
+        <div className="row suggestion-heading">
+          <h2>Next ideas</h2>
+          {suggestions.length > 1 && (
+            <button
+              type="button"
+              className="link"
+              disabled={disabled || !!draft.sending || !!text || !!images.length || !!files.length || !!tabs.length}
+              onClick={() => {
+                edit(suggestionsPrompt(suggestions));
+                send(false);
+              }}
+            >
+              Send all
+            </button>
+          )}
+        </div>
+      )}
       {suggestions.map((idea, position) => (
         // Another idea replaces the one chosen before; text the user wrote stays, with the idea under it.
         <button key={position} type="button" title={idea} disabled={disabled} onClick={() => fill(!text.trim() || suggestions.includes(text) ? idea : `${text}\n${idea}`)}>
@@ -363,14 +386,11 @@ export function Composer(props: ComposerProps) {
           }}
           onKeyDown={event => {
             if (event.nativeEvent.isComposing) return;
-            if (event.ctrlKey && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'u') {
+            const shortcut = composerShortcut(event, MAC);
+            if (shortcut) {
               event.preventDefault();
-              picker.current!.click();
-              return;
-            }
-            if (event.ctrlKey && !event.altKey && (event.key === 'Enter' || event.key.toLowerCase() === 'q')) {
-              event.preventDefault();
-              send(true);
+              if (shortcut === 'attach') picker.current!.click();
+              else send(true);
               return;
             }
             if (event.altKey && event.key === 'ArrowUp' && queued?.length) {
@@ -451,7 +471,7 @@ export function Composer(props: ComposerProps) {
             <button role="menuitem" onClick={() => picker.current!.click()}>
               <Icon name="attach" />
               {anyFile ? 'Add photos & files' : 'Add photos'}
-              <span className="faint">Ctrl+U</span>
+              <span className="faint">{attachShortcut}</span>
             </button>
             {screenshot && (
               <button
@@ -525,7 +545,7 @@ export function Composer(props: ComposerProps) {
               </button>
             )}
             {active && (
-              <button className="icon-button" onClick={() => send(true)} disabled={!ready} aria-label="Queue message" title="Queue (Ctrl+Q)">
+              <button className="icon-button" onClick={() => send(true)} disabled={!ready} aria-label="Queue message" title={`Queue (${queueShortcut})`}>
                 <Icon name="queue" />
               </button>
             )}
@@ -534,7 +554,7 @@ export function Composer(props: ComposerProps) {
               onClick={() => send(false)}
               disabled={!ready}
               aria-label={sendLabel}
-              title={active ? 'Send now (Enter). Queue for when it is free: Ctrl+Q' : sendLabel}
+              title={active ? `Send now (Enter). Queue for when it is free: ${queueShortcut}` : sendLabel}
             >
               <Icon name="send" />
             </button>

@@ -561,6 +561,7 @@ export class OrbitWorkspace {
 
   async #overview({ since }: Input) {
     const { projects, sessions, finalizingProjects, settings } = this.#host.workspace();
+    const { routing, ...defaults } = settings.defaults;
     const progress: Record<string, number> = {};
     await Promise.all(
       sessions.map(async ({ id, running }) => {
@@ -574,9 +575,9 @@ export class OrbitWorkspace {
     const content = {
       missions: true,
       projects: projects.map(({ id, name }) => ({ id, name })),
-      sessions,
+      sessions: sessions.map(({ routing, ...session }) => session),
       finalizingProjects,
-      defaults: settings.defaults,
+      defaults,
       maxWorkers: settings.maxWorkers,
       canSetMaxWorkers: true,
       showProgressBars: settings.showProgressBars,

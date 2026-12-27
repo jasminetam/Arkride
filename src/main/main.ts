@@ -11,6 +11,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { TERMINAL_COMMANDS, type TerminalCommand } from '../shared/commands.ts';
+import { toggled } from '../shared/accountAccess.ts';
+import { snapshotRouting } from '../shared/sessionRouting.ts';
 import type {
   AdvisorFile,
   AgentSnapshot,
@@ -28,6 +30,7 @@ import type {
   Push,
   QueuedMessage,
   Quota,
+  SessionRouting,
   Settings,
   UiAnswer,
   UpdateState,
@@ -38,6 +41,7 @@ import type {
 import { installCommand } from '../shared/types.ts';
 import { readAdvisorFile, saveAdvisorFile, watchdogFiles } from './advisor.ts';
 import type { Background, Work } from './background.ts';
+import { captureBehindWindow } from './capture.ts';
 import { BrowserBridge, dispatch } from './browserBridge.ts';
 import { registerBrowser, withdrawEndpoint } from './nativeBrowser.ts';
 import type { BrowserActionRequest } from '../shared/browser.ts';
@@ -52,7 +56,7 @@ import { appendLog, createSaver } from './persist.ts';
 import { pendingDialogs, queueDialog, resendDialogs, resolveDialog, showDialog } from './dialogs.ts';
 import { chooseWork, closeWork, requireReview } from './openItems.ts';
 import { conflictPrompt, type MergeToolArgs } from './prompt.ts';
-import { cleanFallbacks, toggled } from './accountAccess.ts';
+import { cleanFallbacks } from './accountAccess.ts';
 import { selects } from './accountPriority.ts';
 import { finalizedNote, finalizeInTurn, finalizeMerged, reservedBy, Session, type SessionHost, type SessionRecord, startedWork } from './session.ts';
 import { loginCommand, ompCommand, openTerminal, setupState } from './setup.ts';
@@ -67,6 +71,7 @@ import { loadHistory } from './history.ts';
 import type { MissionHost } from './missionHost.ts';
 import { checkpointBusy, cleanupPreviews, workspaceTools } from './workspaceTools.ts';
 import { remotePreview } from '../shared/remotePreview.ts';
+import { openPeer } from './peer.ts';
 
 // The same bundle runs under Node in the container, where Electron is not installed.
 const web = !process.versions.electron;
@@ -119,9 +124,18 @@ let updating = false;
 let building = false;
 let updateTimer: NodeJS.Timeout | undefined;
 
+let peer: AppSnapshot['peer'];
+let closePeer: (() => void) | undefined;
+
+function desktopSnapshot(app = snapshot()): AppSnapshot {
+  return peer ? { ...app, peer } : app;
+}
+
 function push(message: Push) {
   browser.push(message);
-  if (window && !window.isDestroyed()) window.webContents.send('push', message);
+  if (window && !window.isDestroyed()) {
+    window.webContents.send('push', message.type === 'app' ? { type: 'app', app: desktopSnapshot(message.app) } : message);
+  }
   if (message.type === 'session' || message.type === 'app') companion?.refresh();
 }
 
@@ -217,7 +231,7 @@ function snapshot(): AppSnapshot {
     webuiKeyUnreadable: store.webuiKeyUnreadable,
     finalizingProjects: [...finalizingProjects.keys()],
     sessions: store.data.sessions.map(record => {
-      const { id, projectId, title, updatedAt, planner, workers, workersOff, approval, isolated, advisor, suggestions, summary, openItems, workspace, finalized, mergedInto, merge } = record;
+      const { id, projectId, title, updatedAt, planner, workers, workersOff, routing, approval, isolated, advisor, suggestions, summary, openItems, workspace, finalized, mergedInto, merge } = record;
       const live = sessions.get(id);
       let completedAt = record.completedAt;
       if (completedAt === undefined && record.reports?.at(-1)?.completedAt === updatedAt) completedAt = updatedAt;
@@ -230,6 +244,7 @@ function snapshot(): AppSnapshot {
         planner,
         workers,
         workersOff,
+        routing,
         approval,
         isolated,
         hasCopy: !!workspace,
@@ -724,16 +739,12 @@ async function changedSessions(projectId: string, ids: string[]) {
 }
 
 /** Stores a new session, in its own copy when `isolated`. `admit` runs once the copy is made and says what to send it. */
-async function addSession(
-  projectId: string,
-  { planner, workers, workersOff, approval }: Omit<Assignment, 'isolated'>,
-  isolated: boolean | undefined,
-  images: ImageAttachment[],
-  admit: () => Pick<SessionRecord, 'title' | 'merge'> & { prompt: string },
-) {
+async function addSession(projectId: string, assignment: Assignment, images: ImageAttachment[], admit: () => Pick<SessionRecord, 'title' | 'merge'> & { prompt: string }) {
   const id = randomUUID();
   const project = projectOf(projectId);
+  const { isolated } = assignment;
   if (!isolated && store.data.sessions.some(entry => entry.projectId === projectId && !entry.workspace && checkpointBusy(entry.id))) throw new Error('A project checkpoint is in progress.');
+  const { planner, workers, workersOff, routing, approval } = dropWebuiModels({ ...assignment, routing: assignment.routing ?? snapshotRouting(store.data.settings) });
   const workspace = isolated ? await isolate(projectId, id) : undefined;
   let admitted: ReturnType<typeof admit>;
   try {
@@ -743,7 +754,7 @@ async function addSession(
     throw error;
   }
   const { prompt, ...named } = admitted;
-  store.data.sessions.push({ id, projectId, updatedAt: Date.now(), planner, workers, workersOff, approval, isolated, workspace, assistants: [], ...named });
+  store.data.sessions.push({ id, projectId, updatedAt: Date.now(), planner, workers, workersOff, routing, approval, isolated, workspace, assistants: [], ...named });
   const created = session(id);
   void created.prompt(prompt, images).catch(error => created.report(error));
   return id;
@@ -897,8 +908,7 @@ const dispatcher = new Dispatch({
     return agents;
   },
   launch(projectId, assignment, prompt, admit) {
-    const choice = dropWebuiModels(assignment);
-    return addSession(projectId, choice, choice.isolated, [], () => {
+    return addSession(projectId, assignment, [], () => {
       if (quitting || updating) throw new Error('Arkride is shutting down or updating');
       admit();
       return { title: '', prompt };
@@ -1076,11 +1086,9 @@ const handlers = {
     if (project) await desktop().shell.openPath(project.path);
   },
   async createSession(projectId: string, assignment: Assignment, prompt: string, images: ImageAttachment[]) {
-    const choice = dropWebuiModels({ ...assignment });
-    return addSession(projectId, choice, choice.isolated, images, () => {
-      const { planner, workers, workersOff, approval } = choice;
-      // Where this one works is for it alone; the default is set in Settings.
-      store.data.settings.defaults = { planner, workers, workersOff, approval, isolated: store.data.settings.defaults.isolated };
+    return addSession(projectId, assignment, images, () => {
+      // Remember permissions, but keep this session's models and routing out of Settings.
+      store.data.settings.defaults.approval = assignment.approval;
       return { title: '', prompt };
     });
   },
@@ -1095,8 +1103,8 @@ const handlers = {
       const chosen = await changedSessions(projectId, sessionIds);
       finalizingProjects.set(projectId, new Set(chosen));
       const { defaults, mergeModel } = store.data.settings;
-      const assignment = dropWebuiModels({ ...defaults, planner: mergeModel?.model ? mergeModel : defaults.planner });
-      return await addSession(projectId, assignment, true, [], () => {
+      const assignment = { ...defaults, isolated: true, planner: mergeModel?.model ? mergeModel : defaults.planner };
+      return await addSession(projectId, assignment, [], () => {
         const admitted = mergeable(projectId, chosen);
         requireReview(admitted, reviewed);
         const prompt = `Combine the work of these sessions and finalize them together:\n${admitted.map(entry => `- ${titleOf(entry)}`).join('\n')}`;
@@ -1236,7 +1244,7 @@ const handlers = {
   unqueue: (id: string, workerId: string | null, message: QueuedMessage) => session(id).unqueue(workerId, message),
   abort: (id: string) => session(id).abort(),
   answer: (id: string, requestId: string, answer: UiAnswer) => session(id).answer(requestId, answer),
-  assign: (id: string, planner: ModelChoice, workers: ModelChoice[], workersOff?: boolean) => session(id).assign(planner, workers, workersOff),
+  assign: (id: string, planner: ModelChoice, workers: ModelChoice[], workersOff?: boolean, routing?: SessionRouting) => session(id).assign(planner, workers, workersOff, routing),
   messageWorker: (id: string, workerId: string, text: string, images: ImageAttachment[], queue: boolean) => {
     const live = session(unmerging(id));
     live.takeOver();
@@ -1251,7 +1259,7 @@ const handlers = {
     // Checked after the reads: a merge may have begun during them.
     return session(unmerging(id)).switchWorkerModel(workerId, model, models, accounts);
   },
-  /** Ranks the account first among its provider's, from each session's next turn on; `null` leaves the choice to omp again. */
+  /** Ranks this provider's account first for new sessions; `null` leaves the choice to omp again. */
   async preferAccount(provider: string, accountId: string | null) {
     let identity;
     if (accountId !== null) {
@@ -1263,11 +1271,9 @@ const handlers = {
     if (identity) preferred[provider] = identity;
     else delete preferred[provider];
     store.data.settings = { ...store.data.settings, preferredAccounts: preferred };
-    // omp is given the policies when it starts.
-    for (const entry of sessions.values()) entry.reload();
     changed();
   },
-  /** Keeps Arkride's sessions off the account, or lets them use it again. omp stays signed in to it. */
+  /** Changes the account default for new sessions and Apply Settings. omp stays signed in. */
   async setAccountEnabled(provider: string, accountId: string, enabled: boolean) {
     const off = store.data.settings.disabledAccounts?.[provider] ?? [];
     // An account omp no longer lists is turned back on by its key.
@@ -1283,8 +1289,6 @@ const handlers = {
       if (accounts.some(account => account.provider === provider && account.key === key && account.identity && selects(preferred[provider]!, account.identity))) delete preferred[provider];
     }
     store.data.settings = { ...store.data.settings, preferredAccounts: preferred, disabledAccounts: toggled(store.data.settings.disabledAccounts, provider, key, enabled) };
-    // The restriction is set up when omp starts.
-    for (const entry of sessions.values()) entry.reload();
     changed();
   },
   setMaxWorkers(maxWorkers: WorkerLimit) {
@@ -1301,10 +1305,10 @@ const handlers = {
       commandLists.clear();
       models = null;
     }
+    delete settings.defaults.routing;
     dropWebuiModels(settings.defaults);
     // Only `preferAccount` and `setAccountEnabled` change these; the page may send settings it read before.
-    const { preferredAccounts, disabledAccounts, fallbackModels = [], progressReportMinutes: reportedEvery } = store.data.settings;
-    const fallbacks = cleanFallbacks(settings.fallbackModels);
+    const { preferredAccounts, disabledAccounts, progressReportMinutes: reportedEvery } = store.data.settings;
     const workerTokenCheck = clampTokenCheck(settings.workerTokenCheck);
     const progressReportMinutes = clampReportMinutes(settings.progressReportMinutes);
     const showProgressBars = settings.showProgressBars !== false;
@@ -1322,11 +1326,11 @@ const handlers = {
       companion: settings.companion === true,
       preferredAccounts,
       disabledAccounts,
-      fallbackModels: fallbacks,
+      fallbackModels: cleanFallbacks(settings.fallbackModels),
     };
     if (webuiKey) await store.setWebuiKey(webuiKey);
     // The tool is registered, and the orchestrator told its worker limit, when omp starts.
-    if ((webui() !== null) !== hadAssistant || otherLimit || !isDeepStrictEqual(fallbacks, fallbackModels)) for (const entry of sessions.values()) entry.reload();
+    if ((webui() !== null) !== hadAssistant || otherLimit) for (const entry of sessions.values()) entry.reload();
     if (progressReportMinutes !== reportedEvery) for (const entry of sessions.values()) entry.timeReports();
     applyOrbit();
     companion?.apply();
@@ -1486,9 +1490,10 @@ function trustDesktop(event: Electron.IpcMainInvokeEvent) {
 
 function registerDesktop() {
   const { ipcMain, screen, desktopCapturer, Menu, dialog } = desktop();
+  const desktopHandlers = { ...handlers, snapshot: () => desktopSnapshot() };
   ipcMain.handle('call', (event, method: string, args: unknown[]) => {
     trustDesktop(event);
-    return dispatch(handlers, method, args);
+    return dispatch(desktopHandlers, method, args);
   });
 
   ipcMain.handle('browserTabs', event => {
@@ -1548,13 +1553,11 @@ function registerDesktop() {
   ipcMain.handle('screenshot', async event => {
     trustDesktop(event);
     const shot = window!;
-    // Hidden while full screen, a macOS window leaves a black screen behind.
-    if (!(MAC && shot.isFullScreen())) shot.hide();
+    const display = screen.getDisplayMatching(shot.getBounds());
     companion?.suspend(true);
-    try {
+    return captureBehindWindow(shot, MAC, async () => {
       // Long enough for the window to leave the screen.
       await delay(250);
-      const display = screen.getDisplayMatching(shot.getBounds());
       const { width, height } = display.size;
       const sources = await desktopCapturer
         .getSources({ types: ['screen'], thumbnailSize: { width: Math.round(width * display.scaleFactor), height: Math.round(height * display.scaleFactor) } })
@@ -1571,13 +1574,7 @@ function registerDesktop() {
         mimeType = 'image/jpeg';
       }
       return { mimeType, data: bytes.toString('base64') };
-    } finally {
-      companion?.suspend(false);
-      if (!shot.isDestroyed()) {
-        shot.show();
-        shot.focus();
-      }
-    }
+    }).finally(() => companion?.suspend(false));
   });
 }
 
@@ -1717,6 +1714,22 @@ else {
         app.quit();
         return;
       }
+      const link = openPeer(
+        snapshot,
+        id => sessions.get(id)?.agents.find(agent => agent.meta.kind === 'main')?.meta.progressPercent,
+        status => {
+          peer = status;
+          if (window && !window.isDestroyed()) window.webContents.send('push', { type: 'app', app: desktopSnapshot() });
+        },
+      );
+      if (link) {
+        void link.poll();
+        const timer = setInterval(link.poll, 4000);
+        closePeer = () => {
+          clearInterval(timer);
+          link.stop();
+        };
+      }
       if (store.data.browserAccess) startingBrowser = enableBrowser();
       applyOrbit();
       companion = new companions!.Companion({
@@ -1740,6 +1753,7 @@ else {
         focused: () => !!window?.isFocused(),
         saveTodo: (id, text) => handlers.chooseItem(id, { source: '', text }, 'todo'),
         advise: (id, requestId, value) => handlers.answer(id, requestId, { value }),
+        prompt: (id, text) => handlers.prompt(id, text, [], false),
         open(sessionId) {
           reveal();
           // The click was on another window of ours; macOS does not bring the app forward for that.
@@ -1815,6 +1829,7 @@ else {
     app.on('before-quit', event => {
       quitting = true;
       browser.stop();
+      closePeer?.();
       if (store?.data.browserAccess) {
         try {
           withdrawEndpoint(browserFolder);

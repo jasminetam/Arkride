@@ -1,4 +1,4 @@
-import { exec, spawn } from 'node:child_process';
+import { exec, execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { copyFile, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -135,7 +135,8 @@ export async function installUpdate(found: BuildStamp, mode: UpdateMode, stop: (
     relaunch();
   } else if (mode === 'installed' && process.platform === 'darwin') {
     // An unsigned app is not replaced in place: the disk image opens, for the user to drag the new app over this one.
-    await launch('/usr/bin/open', [found.setup!]);
+    // Spawning open alone succeeds even when it rejects the disk image. Keep sessions running on failure.
+    await promisify(execFile)('/usr/bin/open', [found.setup!]);
     await stop();
   } else if (mode === 'installed') {
     await stop();

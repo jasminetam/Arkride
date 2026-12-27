@@ -1,0 +1,12 @@
+.peer-sidebar { container-type: inline-size; margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.peer-sidebar summary, .peer-session { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; column-gap: 8px; padding: 3px 8px; }
+.peer-sidebar summary { padding-block: 5px; border-radius: 6px; font-weight: 600; }
+.peer-sidebar summary:hover { background: var(--raised); }
+.peer-sidebar summary .icon { width: 12px; height: 12px; color: var(--muted); }
+.peer-sidebar[open] summary .icon { transform: rotate(90deg); }
+.peer-sidebar h3 { padding: 4px 8px 2px 30px; font: 600 13px/1.55 var(--sans); }
+.peer-sidebar small, .peer-sidebar p { color: var(--muted); font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.peer-sidebar p { padding: 2px 8px 3px 30px; }
+@container (width < 210px) {
+  .peer-sidebar small { grid-column: 2 / -1; }
+}
