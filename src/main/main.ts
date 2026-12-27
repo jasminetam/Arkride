@@ -30,6 +30,7 @@ import type {
   Settings,
   UiAnswer,
   UpdateState,
+  WorkerLimit,
   WorkspaceFile,
   WorkspaceReview,
 } from '../shared/types.ts';
@@ -1280,6 +1281,12 @@ const handlers = {
     }
     store.data.settings = { ...store.data.settings, preferredAccounts: preferred, disabledAccounts: toggled(store.data.settings.disabledAccounts, provider, key, enabled) };
     // The restriction is set up when omp starts.
+    for (const entry of sessions.values()) entry.reload();
+    changed();
+  },
+  setMaxWorkers(maxWorkers: WorkerLimit) {
+    if (maxWorkers === store.data.settings.maxWorkers) return;
+    store.data.settings = { ...store.data.settings, maxWorkers };
     for (const entry of sessions.values()) entry.reload();
     changed();
   },

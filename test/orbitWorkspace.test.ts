@@ -54,6 +54,7 @@ interface Reply {
   items: [number, Item][];
   requests: UiRequest[];
   progress: Record<string, number>;
+  maxWorkers: AppSnapshot['settings']['maxWorkers'];
   result?: unknown;
   job?: string;
   error?: string;
@@ -163,6 +164,7 @@ test('the workspace names projects without folders or settings, and is sent agai
     finalizingProjects: [],
     defaults: assignment,
     maxWorkers: 'auto',
+    canSetMaxWorkers: true,
     showProgressBars: true,
     progress: { s1: 40 },
   });
@@ -170,6 +172,26 @@ test('the workspace names projects without folders or settings, and is sent agai
   assert.deepEqual(await ask('/workspace', { since: revision }), { revision, unchanged: true });
   main.meta = meta('main', { progressPercent: 50 });
   assert.deepEqual((await ask('/workspace', { since: revision })).progress, { s1: 50 });
+});
+
+test('the global worker limit accepts only 1–5 or auto and changes the workspace revision', async t => {
+  const { app, answers, calls, ask, act, refused } = await fixture(t);
+  answers.setMaxWorkers = value => {
+    app.settings.maxWorkers = value as Reply['maxWorkers'];
+  };
+  let { revision } = await ask('/workspace');
+  for (const maxWorkers of [1, 2, 3, 4, 5, 'auto']) {
+    assert.deepEqual(await act('setMaxWorkers', { maxWorkers }), { result: null });
+    assert.deepEqual(calls.shift(), ['setMaxWorkers', maxWorkers]);
+    const next = await ask('/workspace', { since: revision });
+    assert.equal(next.maxWorkers, maxWorkers);
+    assert.notEqual(next.revision, revision);
+    revision = next.revision;
+  }
+  assert.deepEqual(calls, []);
+  for (const maxWorkers of [undefined, null, false, 0, 6, 1.5, '2', 'Auto', [1], {}]) {
+    await refused('setMaxWorkers', { maxWorkers }, /^Invalid number$/);
+  }
 });
 
 test('a session shows its latest items, shortened, and then only what changed', async t => {

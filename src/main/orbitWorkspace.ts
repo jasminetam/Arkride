@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as pause } from 'node:timers/promises';
 import { routeCommand, takesAttachments } from '../shared/commands.ts';
+import { MAX_WORKERS } from '../shared/limits.ts';
 import type { AppSnapshot, Assignment, CommandInfo, ImageAttachment, Item, ModelChoice, SessionInfo, SessionSnapshot, UiAnswer, UiRequest } from '../shared/types.ts';
 import type { Handlers } from './main.ts';
 import type { CheckpointInfo } from '../shared/workspaceTools.ts';
@@ -477,6 +478,9 @@ async function mission(host: WorkspaceHost, { method, args }: Input) {
 }
 
 const actions: Record<string, (host: WorkspaceHost, input: Input) => Promise<unknown>> = {
+  async setMaxWorkers(host, { maxWorkers }) {
+    await call(host, 'setMaxWorkers', maxWorkers === 'auto' ? maxWorkers : count(maxWorkers, 1, MAX_WORKERS));
+  },
   async mission(host, input) {
     try {
       return await mission(host, input);
@@ -574,6 +578,7 @@ export class OrbitWorkspace {
       finalizingProjects,
       defaults: settings.defaults,
       maxWorkers: settings.maxWorkers,
+      canSetMaxWorkers: true,
       showProgressBars: settings.showProgressBars,
       // In the order of the sessions, not of the answers.
       progress: Object.fromEntries(sessions.flatMap(({ id }) => (progress[id] === undefined ? [] : [[id, progress[id]]]))),
