@@ -62,11 +62,19 @@ After at least a minute away from the Arkride window, returning to it briefly sh
 
 **Right-click for desk modes.** Choose **Focus mode** before presenting or playing a game. The pet sleeps and hides its cards; this is manual and doesn’t pause sessions or change other notifications. **Pocket mode** shows just the head at the bottom of the desktop work area. **Perch on Arkride** follows the top of Arkride’s own window, staying on screen where there isn’t room above it. Choose **Restore companion** for the usual view. Dragging also undocks a perched or pocketed pet. These modes last while the companion is open. The pet respects reduced motion.
 
+**Explore desktop.** Right-click the pet and choose **Explore desktop**. Your favourite stays put. The other four wander in their own small, click-through windows on the same display. They visit each other and your favourite, pausing to show a heart and their names. They don’t inspect or interact with other apps. Right-click your favourite and choose **Call pets home** to stop.
+
+Exploration starts off each time you open the companion. It pauses while the pet has work or news to show, while dragging it, while a menu or panel is open, and in focus, pocket or perch mode. It resumes when the pet is free and idle. Exploration is unavailable with reduced motion enabled.
+
 **My crew.** Right-click and choose **My crew**. Pick the orange organizer, mint perfectionist, gold fireball, purple bookworm or blue engineer as your favourite. Edit its name and press Enter. Choose **Rainy day** for rain gear; Arkride doesn’t check your location or the weather. While idle, watch for fishing, card games, a pillow fort, a tiny laptop, cursor chasing and shared naps. Local time brings midnight snacks, Halloween costumes, Christmas gifts and a cake on the anniversary of first opening the companion.
 
 **Care.** Choose **Care** to spend time with your favourite. Offer a berry, cookie or melon. Click or rub the pet to show affection, or choose **Toss left** or **Toss right** to play fetch. You can also Tab to the pet and press Space. No pet gets hungry or loses anything if you skip a visit, and playing doesn’t earn rewards.
 
-**Village.** All five pets live here, with their own houses, names and outfits. Watch them greet each other or choose **Picnic**, **Ball** or **Dance**. Select a resident and choose **Visit for care** to spend time with that pet without changing your desktop favourite. The back arrow or Escape returns to the village.
+**Village.** All five pets live here, with their own houses, names and outfits. Select a resident, then choose **Visit** to spend time with that pet without changing your desktop favourite. The back arrow or Escape returns to the village.
+
+**Friends.** Select a resident and pick a partner from the list beside **Visit**. Start **Picnic**, **Ball** or **Dance** to build that pair’s friendship. The pair unlocks **Lanterns** after two games, **Parade** after five and **Fireworks** after nine. Open **Friends** to see all ten pairs and play their unlocked activities. Each start counts once. Stopping, watching or exploring the desktop doesn’t earn points. Friendships are saved and don’t fade.
+
+**Weather.** The village follows your computer’s clock. Dawn starts at 5 am, day at 8 am, dusk at 5 pm and night at 8 pm. Scenery changes with the Northern Hemisphere seasons in March, June, September and December. Choose **Weather** to see the current conditions or set clear skies, clouds, rain or snow. **Auto** simulates changing weather locally. With **Rainy day** enabled, Auto always brings rain. A manual choice overrides it until you switch back. Arkride doesn’t use your location or a weather service.
 
 **Shinies.** Each new task completion the companion sees has a 1 in 20 chance of revealing a new colour and markings. If 19 completions pass without a discovery, the next one is guaranteed. There are five to find: Rose quartz, Blue opal, Amethyst, Sunstone and Jade tide. You won’t get duplicates. Reopening a session doesn’t give another chance.
 

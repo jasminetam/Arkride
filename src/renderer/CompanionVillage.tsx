@@ -1,6 +1,9 @@
-import { useState, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { colors, Preview, type Crew } from './CompanionCrew.tsx';
-import type { Pet } from './companionCrew.ts';
+import { Friends } from './CompanionFriends.tsx';
+import { befriend, bond, friendshipGames, friendshipGoals, type Pet } from './companionCrew.ts';
+import { VillageScenery } from './VillageScenery.tsx';
+import { villageClimate, weatherOptions, type Climate, type Weather } from './villageScenery.ts';
 import './companionVillage.css';
 
 // Clockwise around the green. Positions are shared by the hit targets and handoffs.
@@ -12,7 +15,7 @@ const neighbours = [
   { pet: 'purple', x: 65, y: 108 },
 ] as const;
 const games = ['Picnic', 'Ball', 'Dance'] as const;
-type Game = (typeof games)[number] | 'Hello';
+type Game = (typeof games)[number] | 'Hello' | (typeof friendshipGames)[number];
 
 function Cottage({ pet }: { pet: Pet }) {
   return (
@@ -20,7 +23,7 @@ function Cottage({ pet }: { pet: Pet }) {
       <ellipse cy="16" rx="23" ry="5" fill="#193e45" stroke="none" />
       <rect x="-16" y="-5" width="32" height="21" rx="4" fill="#ecc898" />
       <path fill="#684147" d="M-4 16V9a4 4 0 0 1 8 0v7z" />
-      <path fill="#fff298" d="M-13 4h6v6h-6zm20 0h6v6H7z" />
+      <path className="village-windows" fill="#fff298" d="M-13 4h6v6h-6zm20 0h6v6H7z" />
       {pet === 'orange' && (
         <>
           <path fill="#b96d53" d="M8-14h6v10H8z" />
@@ -59,40 +62,16 @@ function Cottage({ pet }: { pet: Pet }) {
   );
 }
 
-function Green() {
+function Green({ climate }: { climate: Climate }) {
   return (
     <svg viewBox="0 0 230 136" aria-hidden="true">
-      <path fill="#313755" d="M0 0h230v136H0z" />
-      <path fill="#ffe290" d="M74 4q-2 9 8 8A7 7 0 1 1 74 4Z" />
-      <path stroke="#fffbd3" strokeWidth="2" strokeLinecap="round" d="M13 8h.1M48 5h.1m10 9h.1M88 6h.1m52 1h.1m16 8h.1m12-10h.1m47 6h.1" />
-      <path fill="#285058" d="M0 22Q41 11 73 31q39-31 84-4 34-20 73-8v117H0Z" />
-      <path fill="#367466" d="M0 34Q59 46 92 30t78 5q30 10 60-4v105H0Z" />
-      <path fill="#519472" d="M0 85q55-47 117-38t113 41v48H0Z" />
-      <path stroke="#ceaa76" strokeWidth="15" strokeLinejoin="round" fill="none" d="M28 42Q37 89 98 84L115 38 132 84Q193 88 202 41M30 105q82-46 170 0M115 82v54" />
-      <path stroke="#edca91" strokeWidth="3" strokeLinecap="round" strokeDasharray="5 8" fill="none" d="M31 51q5 27 47 32m38-30-9 22m44 8q43-5 48-34M39 100Q115 59 191 100m-76-5v40" />
-      <path stroke="#253743" fill="none" d="M30 16q38 27 85-4 47 31 85 4" />
-      <path stroke="#ffdf87" strokeWidth="4" strokeLinecap="round" strokeDasharray=".1 10" fill="none" d="M40 23q32 15 66-4m18 0q33 19 66 4" />
+      <VillageScenery climate={climate} layer="ground" />
       {neighbours.map(({ pet, x, y }) => (
         <g key={pet} color={colors[pet]} transform={`translate(${y < 80 ? x : x < 115 ? 24 : 206} ${y < 80 ? y - 22 : 91})`}>
           <Cottage pet={pet} />
         </g>
       ))}
-      {[
-        [8, 53],
-        [223, 64],
-        [16, 119],
-        [93, 124],
-        [141, 121],
-        [210, 121],
-        [73, 47],
-        [156, 45],
-      ].map(([x, y]) => (
-        <g key={x} transform={`translate(${x} ${y})`}>
-          <path fill="#2e6754" d="M0 6q-8-1-7-6l6 3 3-9 1 8 4-4q0 8-7 8Z" />
-          <circle cy="-2" r="2" fill="#ffdf81" />
-          <circle cx="5" r="1.5" fill="#ffd4cc" />
-        </g>
-      ))}
+      <VillageScenery climate={climate} layer="sky" />
     </svg>
   );
 }
@@ -115,16 +94,112 @@ const parcels = {
   Dance: <path fill="#fff088" d="M-3 3V-6l10-2V3a4 3 0 1 1-3-3v-4l-4 1v8a4 3 0 1 1-3-2Z" />,
 };
 
-export function Village({ crew, visit }: { crew: Crew; visit: (pet: Pet) => void }) {
-  const [leader, choose] = useState(() => neighbours.findIndex(({ pet }) => pet === crew.favourite));
+function useLocalHour() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    let timer: number;
+    function update() {
+      clearTimeout(timer);
+      const date = new Date();
+      setNow(date);
+      timer = window.setTimeout(update, 3600000 - (date.getMinutes() * 60000 + date.getSeconds() * 1000 + date.getMilliseconds()));
+    }
+    update();
+    window.addEventListener('focus', update);
+    document.addEventListener('resume', update);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('focus', update);
+      document.removeEventListener('resume', update);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, []);
+  return now;
+}
+
+function Celebration({ game, pair }: { game: 'Lanterns' | 'Fireworks'; pair: (typeof neighbours)[number][] }) {
+  return (
+    <svg viewBox="0 0 230 136" aria-hidden="true">
+      {pair.map(({ pet, x, y }, i) => (
+        <g key={pet} color={i ? '#9deaff' : '#ffcf69'} style={{ '--launch-x': `${x}px`, '--launch-y': `${y - 12}px`, '--delay': `${i * 0.8}s`, '--target': i ? '162px' : '69px' } as CSSProperties}>
+          {game === 'Lanterns' ? (
+            <g className="village-lantern" stroke="#6a392a" strokeWidth="1.4">
+              <circle r="18" fill="currentColor" opacity=".25" stroke="none" />
+              <rect x="-8" y="-10" width="16" height="19" rx="6" fill="currentColor" />
+              <path fill="#fffbd8" d="M0-8Q-7 0 0 8 7 0 0-8Z" />
+              <path fill="#ef6744" d="M-5-12H5v3H-5zm0 20H5v3H-5zM0 11l-2 5h4Z" />
+            </g>
+          ) : (
+            <>
+              <g className="village-rocket">
+                <circle r="3" fill="#fff8be" />
+                <path stroke="currentColor" strokeWidth="2" d="M0 4v9" />
+              </g>
+              <g className="village-burst" strokeLinecap="round">
+                <circle r="24" stroke="currentColor" strokeDasharray="1 6.54" fill="none" strokeWidth="3" />
+                <path stroke="currentColor" strokeWidth="3" d="M0-19v11M0 8v11M-19 0h11M8 0h11M-14-14l8 8M6 6l8 8M-14 14l8-8M6-6l8-8" />
+                <path fill="#fffce5" d="M0-11 3-3 11 0 3 3 0 11-3 3-11 0-3-3Z" />
+              </g>
+            </>
+          )}
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+type Subview = 'Friends' | 'Weather';
+
+export function Village({ crew, visit, subview, navigate }: { crew: Crew; visit: (pet: Pet) => void; subview?: Subview; navigate: (subview?: Subview) => void }) {
+  const [selected, choose] = useState(crew.favourite);
+  const [partner, pairWith] = useState<Pet>(crew.favourite === 'orange' ? 'mint' : 'orange');
   const [game, play] = useState<Game>('Hello');
-  const selected = neighbours[leader]!.pet;
+  const climate = villageClimate(useLocalHour(), crew.weather, crew.rain);
+  if (subview === 'Friends')
+    return (
+      <Friends
+        crew={crew}
+        play={(a, b, activity) => {
+          if (bond(crew, a, b).level <= friendshipGames.indexOf(activity)) return;
+          choose(a);
+          pairWith(b);
+          play(activity);
+          navigate();
+        }}
+      />
+    );
+  if (subview === 'Weather')
+    return (
+      <div className="village-weather">
+        <div className="village" data-phase={climate.phase}>
+          <Green climate={climate} />
+        </div>
+        <strong>
+          {climate.season} · {climate.phase} (local) · {climate.weather}
+        </strong>
+        <label>
+          Simulated weather
+          <select aria-label="Simulated weather" value={crew.weather} onChange={event => crew.change({ weather: event.target.value as Weather })}>
+            {weatherOptions.map(option => (
+              <option key={option}>{option}</option>
+            ))}
+          </select>
+        </label>
+        <p>Auto follows local time. Rainy day is {crew.rain ? 'on' : 'off'} and only affects Auto.</p>
+      </div>
+    );
   const name = crew.names[selected];
+  const { level, points } = bond(crew, selected, partner);
+  const pair = [selected, partner].map(id => neighbours.find(({ pet }) => pet === id)!);
+  const order = game === 'Hello' ? neighbours : [...pair, ...neighbours.filter(resident => !pair.includes(resident))];
+  const leader = order.indexOf(pair[0]!);
   const beat = game === 'Hello' ? 2.4 : game === 'Picnic' ? 1.5 : game === 'Ball' ? 0.92 : 0.72;
+  const launch = game === 'Lanterns' || game === 'Fireworks';
   return (
     <>
-      <div className="village" data-game={game} style={{ '--beat': `${beat}s` } as CSSProperties}>
-        <Green />
+      <div className="village" data-game={game} data-phase={climate.phase} style={{ '--beat': `${beat}s` } as CSSProperties}>
+        <Green climate={climate} />
         <svg viewBox="0 0 230 136" aria-hidden="true">
           {game === 'Picnic' && (
             <g transform="translate(115 87)">
@@ -138,8 +213,16 @@ export function Village({ crew, visit }: { crew: Crew; visit: (pet: Pet) => void
           )}
           {game === 'Dance' && <path fill="none" stroke="#ffe58f" strokeWidth="4" strokeLinecap="round" strokeDasharray="1 8" d="M72 76q43 15 86 0M94 97q21 9 42 0" />}
         </svg>
-        {neighbours.map(({ pet, x, y }, i) => {
-          const turn = (i - leader + neighbours.length) % neighbours.length;
+        {game === 'Parade' && (
+          <svg viewBox="0 0 230 136" aria-hidden="true">
+            <path fill="none" stroke="#fff2ac" strokeWidth="2" strokeDasharray="3 4" d="M15 14Q115 50 215 14" />
+            <path fill="#f45c68" d="M44 22l16 4-11 13zm63 10h16l-8 15zm63-6 16-4-5 17z" />
+            <path fill="#ffd453" d="M75 29l16 2-10 14zm64 2 16-2-6 16z" />
+          </svg>
+        )}
+        {neighbours.map(resident => {
+          const { pet, x, y } = resident;
+          const turn = (order.indexOf(resident) - leader + neighbours.length) % neighbours.length;
           return (
             <button
               type="button"
@@ -147,45 +230,101 @@ export function Village({ crew, visit }: { crew: Crew; visit: (pet: Pet) => void
               title={crew.names[pet]}
               aria-label={crew.names[pet]}
               aria-pressed={pet === selected}
-              style={{ left: `${(100 * x) / 230}%`, top: `${(100 * y) / 136}%`, '--crew-color': colors[pet] } as CSSProperties}
+              data-partner={pet === partner}
+              style={{ left: `${(100 * x) / 230}%`, top: `${(100 * y) / 136}%`, '--crew-color': colors[pet], '--rank': turn } as CSSProperties}
               onClick={() => {
-                choose(i);
+                if (pet === partner) pairWith(selected);
+                choose(pet);
                 play('Hello');
               }}
             >
-              <span key={`${leader}-${game}`} style={{ animationDelay: `${turn * beat}s` }}>
+              <span key={`${selected}-${partner}-${game}`} style={{ animationDelay: `${turn * beat}s` }}>
+                {game === 'Parade' && (
+                  <svg className="village-flag" viewBox="0 0 18 22" aria-hidden="true">
+                    <path stroke="#4b302c" fill="var(--crew-color)" d="M2 22V1l15 5L2 11" />
+                  </svg>
+                )}
                 <Preview pet={pet} outfit={crew.outfits[pet] ?? {}} evolved={crew.evolved.includes(pet)} shiny={crew.shiny.includes(pet)} animate={false} />
               </span>
             </button>
           );
         })}
-        <svg key={`${game}-${leader}`} viewBox="0 0 230 136" aria-hidden="true" stroke="#432236" strokeWidth="1.5" strokeLinejoin="round">
-          {neighbours.map(({ pet, x, y }, i) => {
-            const next = neighbours[(i + 1) % neighbours.length]!;
-            const turn = (i - leader + neighbours.length) % neighbours.length;
-            return (
-              <g key={pet} transform={`translate(${x} ${y - 15})`}>
-                <g className="village-pass" style={{ '--dx': `${next.x - x}px`, '--dy': `${next.y - y}px`, animationDelay: `${turn * beat}s` } as CSSProperties}>
-                  {parcels[game]}
-                </g>
-              </g>
-            );
-          })}
-        </svg>
+        {launch ? (
+          <Celebration game={game} pair={pair} />
+        ) : (
+          game !== 'Parade' && (
+            <svg key={`${game}-${selected}-${partner}`} viewBox="0 0 230 136" aria-hidden="true" stroke="#432236" strokeWidth="1.5" strokeLinejoin="round">
+              {order.map(({ pet, x, y }, i) => {
+                const next = order[(i + 1) % neighbours.length]!;
+                const turn = (i - leader + neighbours.length) % neighbours.length;
+                return (
+                  <g key={pet} transform={`translate(${x} ${y - 15})`}>
+                    <g className="village-pass" style={{ '--dx': `${next.x - x}px`, '--dy': `${next.y - y}px`, animationDelay: `${turn * beat}s` } as CSSProperties}>
+                      {parcels[game]}
+                    </g>
+                  </g>
+                );
+              })}
+            </svg>
+          )
+        )}
+        {(launch || game === 'Parade') && (
+          <button type="button" className="village-stop" onClick={() => play('Hello')}>
+            Stop {game}
+          </button>
+        )}
       </div>
       <div className="village-games" role="group" aria-label="Village activities">
         {games.map(activity => (
-          <button type="button" key={activity} aria-pressed={game === activity} onClick={() => play(game === activity ? 'Hello' : activity)}>
+          <button
+            type="button"
+            key={activity}
+            aria-pressed={game === activity}
+            onClick={() => {
+              if (game === activity) play('Hello');
+              else {
+                play(activity);
+                if (level < friendshipGames.length) crew.change({ bonds: befriend(crew, selected, partner) });
+              }
+            }}
+          >
             {activity}
           </button>
         ))}
       </div>
       <div className="village-visit">
-        <strong className="ellipsis" aria-live="polite">
-          {name}
-        </strong>
-        <button type="button" aria-label={`Visit ${name}`} onClick={() => visit(selected)}>
-          Visit for care
+        <button type="button" title={`Visit ${name} for care`} aria-label={`Visit ${name}`} onClick={() => visit(selected)}>
+          Visit <span className="ellipsis">{name}</span>
+        </button>
+        <span>+</span>
+        <select
+          aria-label="Partner"
+          title={`Partner: ${crew.names[partner]}`}
+          value={partner}
+          onChange={event => {
+            pairWith(event.target.value as Pet);
+            play('Hello');
+          }}
+        >
+          {neighbours.map(
+            ({ pet }) =>
+              pet !== selected && (
+                <option key={pet} value={pet}>
+                  {crew.names[pet]}
+                </option>
+              ),
+          )}
+        </select>
+      </div>
+      <div className="village-tools">
+        <button type="button" onClick={() => navigate('Friends')}>
+          Friends
+        </button>
+        <span role="status" title={`Level ${level} · ${points} games`}>
+          {friendshipGoals[level - 1] === points ? `${friendshipGames[level - 1]}!` : `Lv ${level} · ${points}/${friendshipGoals[level]}`}
+        </span>
+        <button type="button" onClick={() => navigate('Weather')}>
+          Weather
         </button>
       </div>
     </>

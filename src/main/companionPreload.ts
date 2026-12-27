@@ -6,6 +6,7 @@ const bridge: CompanionBridge = {
   ready: () => ipcRenderer.send('companion:ready'),
   open: sessionId => ipcRenderer.send('companion:open', sessionId),
   dock: mode => ipcRenderer.send('companion:dock', mode),
+  roam: favourite => ipcRenderer.send('companion:roam', favourite),
   draft: async (text, files, sessionId) =>
     ipcRenderer.invoke(
       'companion:draft',

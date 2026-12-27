@@ -70,6 +70,8 @@ export interface CompanionBridge {
   open(sessionId?: string): void;
   draft(text: string, files: File[], sessionId?: string): Promise<void>;
   dock(mode: CompanionDock): void;
+  /** Let the other four pets explore this display. Null calls them home. */
+  roam(favourite: string | null): void;
   saveTodo(sessionId: string, text: string): Promise<void>;
   advise(sessionId: string, requestId: string, value: string): Promise<void>;
   editing(active: boolean): void;

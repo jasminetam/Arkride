@@ -5,6 +5,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { COMPANION_SIZE, companionAnswer, type CompanionDock, type CompanionRow, type CompanionSession, type CompanionState, companionState } from '../shared/companion.ts';
 import { companionBounds, dockedCompanion, movedCompanion } from './companionBounds.ts';
 import { companionDraft } from './companionDraft.ts';
+import { CompanionRoam } from './companionRoam.ts';
+import { GUEST_SIZE, roamingPet, type RoamingPet } from './companionRoamRoute.ts';
 import { PetEvents } from './petEvents.ts';
 
 const PAGE = join(__dirname, '../renderer/companion.html');
@@ -43,6 +45,8 @@ export class Companion {
   #window: BrowserWindow | null = null;
   #anchor!: Point;
   #dock: CompanionDock = 'free';
+  #favourite: RoamingPet | null = null;
+  #guests?: CompanionRoam;
   #awaySince?: number;
   events?: PetEvents;
   #cards = 0;
@@ -66,9 +70,13 @@ export class Companion {
       this.seen();
     });
     this.#on('companion:hide', () => this.#host.hide());
+    this.#on('companion:roam', favourite => {
+      if (favourite === null || roamingPet(favourite)) this.#roam(favourite);
+    });
     this.#on('companion:dock', mode => {
       if (mode !== 'pocket' && mode !== 'window' && mode !== 'free') return;
       this.#dock = mode;
+      if (mode !== 'free') this.#roam(null);
       this.#place();
     });
     ipcMain.handle('companion:draft', async (event, text: unknown, paths: unknown, id: unknown) => {
@@ -125,6 +133,7 @@ export class Companion {
   }
 
   destroy() {
+    this.#roam(null);
     this.events?.clear();
     this.events = undefined;
     this.#dock = 'free';
@@ -151,11 +160,24 @@ export class Companion {
     this.refresh();
   }
 
+  #roam(favourite: RoamingPet | null) {
+    const canExplore = this.#window?.isVisible() && !this.#suspended && this.#dock === 'free' && this.#sent?.mood === 'idle';
+    if (favourite !== this.#favourite || !canExplore) {
+      this.#guests?.destroy();
+      this.#guests = undefined;
+    }
+    this.#favourite = favourite;
+    if (!favourite || this.#guests || !canExplore) return;
+    const area = workAreaFor(this.#anchor);
+    if (area.width >= GUEST_SIZE && area.height >= GUEST_SIZE) this.#guests = new CompanionRoam(PAGE, favourite, area, this.#anchor);
+  }
+
   /** Out of the way of a screenshot. */
   suspend(suspended: boolean) {
     this.#suspended = suspended;
     if (suspended) this.#window?.hide();
     else this.#window?.showInactive();
+    this.#roam(this.#favourite);
   }
 
   #trusted(event: IpcMainEvent | IpcMainInvokeEvent) {
@@ -217,8 +239,14 @@ export class Companion {
       if (!this.#suspended) window.showInactive();
     });
     window.on('closed', () => {
-      if (this.#window === window) this.#window = null;
+      if (this.#window !== window) return;
+      this.#window = null;
+      this.#roam(null);
     });
+    window.on('hide', () => this.#roam(this.#favourite));
+    window.on('show', () => this.#roam(this.#favourite));
+    window.webContents.on('did-start-loading', () => this.#roam(null));
+    window.webContents.on('render-process-gone', () => this.#roam(null));
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     window.webContents.on('will-navigate', event => event.preventDefault());
     void window.loadFile(PAGE);
@@ -240,6 +268,7 @@ export class Companion {
     this.#shown = sessionId;
     if (isDeepStrictEqual(state, this.#sent)) return;
     this.#sent = state;
+    if (state.mood !== 'idle') this.#roam(null);
     const cards = state.companions?.length ?? 0;
     if (cards !== this.#cards) {
       this.#cards = cards;
@@ -255,9 +284,11 @@ export class Companion {
     const { anchor, bounds } = this.#dock === 'free' ? companionBounds(this.#anchor, area, this.#cards) : dockedCompanion(area, owner, this.#cards);
     if (this.#dock === 'free') this.#anchor = anchor;
     this.#window!.setBounds(bounds);
+    this.#guests?.relocate(area, this.#anchor);
   }
 
   #move(dx: number, dy: number) {
+    this.#roam(null);
     // The display under the pointer, so that a drag can cross from one to the next.
     const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     this.#dock = 'free';

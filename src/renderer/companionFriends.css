@@ -1,0 +1,53 @@
+.friend-pairs {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  font-size: 12px;
+}
+.friend-pairs li {
+  border-top: 1px solid var(--line);
+  padding: 7px 0;
+}
+.friend-label {
+  display: flex;
+  gap: 4px;
+  align-items: baseline;
+  margin-bottom: 5px;
+  white-space: nowrap;
+}
+.friend-label bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 13px;
+  font-weight: 600;
+}
+.friend-label span {
+  color: var(--muted);
+}
+.friend-level {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.friend-games {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.friend-games button {
+  flex-direction: column;
+  justify-content: center;
+  padding: 3px 0;
+  gap: 0;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
+}
+.friend-games span {
+  font-size: 11px;
+  font-weight: 400;
+}
+.friend-games button:disabled {
+  background: none;
+  border-color: var(--line);
+  color: var(--muted);
+  opacity: 1;
+}

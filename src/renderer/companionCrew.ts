@@ -1,5 +1,6 @@
 import type { CompanionState, PetEvent } from '../shared/companion.ts';
 import { festivalAt, type Festival } from './companionFestivals.ts';
+import { weatherOptions, type Weather } from './villageScenery.ts';
 
 export const pets = ['orange', 'mint', 'gold', 'purple', 'blue'] as const;
 export type Pet = (typeof pets)[number];
@@ -116,10 +117,36 @@ function rewardsFor(earned: Gear[], start: number): Reward[] {
   return rewards;
 }
 
+export const friendshipGames = ['Lanterns', 'Parade', 'Fireworks'] as const;
+export const friendshipGoals = [2, 5, 9] as const;
+
+function pairKey(a: Pet, b: Pet) {
+  return a < b ? `${a}:${b}` : `${b}:${a}`;
+}
+
+export const friendPairs = pets.flatMap((a, i) => pets.slice(i + 1).map(b => ({ a, b, key: pairKey(a, b) })));
+
+export function bond(record: CrewRecord, a: Pet, b: Pet) {
+  const points = a === b ? 0 : (record.bonds[pairKey(a, b)] ?? 0);
+  let level = 0;
+  while (level < friendshipGoals.length && points >= friendshipGoals[level]) level++;
+  return { points, level };
+}
+
+export function befriend(record: CrewRecord, a: Pet, b: Pet): CrewRecord['bonds'] {
+  if (a === b) return record.bonds;
+  const key = pairKey(a, b);
+  const points = record.bonds[key] ?? 0;
+  if (points >= friendshipGoals[2]) return record.bonds;
+  return { ...record.bonds, [key]: points + 1 };
+}
+
 export interface CrewRecord {
   adoptedAt: number;
   favourite: Pet;
   rain: boolean;
+  weather: Weather;
+  bonds: Record<string, number>;
   names: Record<string, string>;
   outfits: Partial<Record<Pet, Outfit>>;
   rooms: Record<string, Room>;
@@ -141,6 +168,8 @@ export function newCrew(adoptedAt: number): CrewRecord {
     adoptedAt,
     favourite: 'orange',
     rain: false,
+    weather: 'Auto',
+    bonds: {},
     names: { orange: 'Pip', mint: 'Loupe', gold: 'Zip', purple: 'Folio', blue: 'Bolt' },
     outfits: {},
     rooms: {},
@@ -303,10 +332,15 @@ export function restoreCrew(value: unknown, now: number): CrewRecord {
     adoptedAt: saved.adoptedAt ?? now,
     favourite: saved.favourite,
     rain: saved.rain === true,
+    weather: saved.weather && weatherOptions.includes(saved.weather) ? saved.weather : 'Auto',
     earned: [...new Set([...fresh.earned, ...earned])],
     bugs: strings(saved.bugs).slice(0, 100),
     souvenirs: strings(saved.souvenirs),
   };
+  for (const { key } of friendPairs) {
+    const points = saved.bonds?.[key];
+    if (typeof points === 'number' && Number.isInteger(points) && points > 0) record.bonds[key] = Math.min(points, friendshipGoals[2]);
+  }
   // Replay the retained moments once so a pass or handoff from before the wardrobe
   // update still counts. Longer-lived counters survive even if the page rolled over.
   const history = Array.isArray(saved.scrapbook) ? saved.scrapbook.filter(isMemory).slice(0, 32).reverse() : [];

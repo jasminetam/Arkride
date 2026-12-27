@@ -52,16 +52,50 @@ export interface Crew extends CrewRecord {
   unsaved: boolean;
 }
 
-export function useCrew(state: CompanionState): Crew {
-  const [record, set] = useState<CrewRecord>(() => {
-    try {
-      const saved = localStorage.getItem(key);
-      if (saved) return restoreCrew(JSON.parse(saved), Date.now());
-    } catch {
-      /* An unavailable store still allows in-memory play. */
+function readCrew() {
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved) return restoreCrew(JSON.parse(saved), Date.now());
+  } catch {
+    /* An unavailable store still allows in-memory play. */
+  }
+  return newCrew(Date.now());
+}
+
+/** Satellite windows only observe the primary's saved crew and native route phase. */
+export function CompanionGuest({ pet }: { pet: Pet }) {
+  const [record, set] = useState(readCrew);
+  const [phase, update] = useState(location.hash);
+  useLayoutEffect(() => {
+    function sync(event: StorageEvent) {
+      if (event.key === key || event.key === null) set(readCrew());
     }
-    return newCrew(Date.now());
-  });
+    const route = () => update(location.hash);
+    window.addEventListener('storage', sync);
+    window.addEventListener('hashchange', route);
+    route();
+    return () => {
+      window.removeEventListener('storage', sync);
+      window.removeEventListener('hashchange', route);
+    };
+  }, []);
+  return (
+    <div className="companion-guest" data-phase={phase} role="img" aria-label={record.names[pet]}>
+      <Preview pet={pet} outfit={record.outfits[pet] ?? {}} evolved={record.evolved.includes(pet)} shiny={record.shiny.includes(pet)} />
+      {phase === '#visit' && (
+        <>
+          <svg className="guest-heart" width="17" height="16" viewBox="0 0 18 16" aria-hidden="true">
+            <path fill="#ff829f" stroke="#fff1f5" d="M9 15 2 8C-2 2 5-2 9 4c4-6 11-2 7 4Z" />
+          </svg>
+          <span>{record.names[pet]}</span>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function useCrew(state: CompanionState): Crew {
+  const [record, set] = useState<CrewRecord>(readCrew);
   const [unsaved, warn] = useState(false);
   const [day, setDay] = useState(() => new Date().toDateString());
   useEffect(() => {
@@ -140,6 +174,7 @@ const dashboard = [
 type Section = (typeof dashboard)[number][0];
 export function CrewPanel({ crew, close, initial = 'Crew' }: { crew: Crew; close: () => void; initial?: 'Crew' | 'Rewards' }) {
   const [page, show] = useState<'Crew' | 'Wardrobe' | 'Scrapbook' | Section | { tryOn: Gear } | { visit: Pet }>(initial);
+  const [subview, navigate] = useState<'Friends' | 'Weather'>();
   const preview = typeof page === 'object' && 'tryOn' in page;
   const visit = typeof page === 'object' && 'visit' in page;
   const title = preview ? 'Wardrobe' : visit ? 'Care' : page;
@@ -151,7 +186,11 @@ export function CrewPanel({ crew, close, initial = 'Crew' }: { crew: Crew; close
     if (page === 'Crew' && typeof previous.current === 'string') sections.current?.querySelector<HTMLButtonElement>(`[data-section="${previous.current}"]`)?.focus();
     previous.current = page;
   }, [page]);
-  const back = preview ? 'Achievements' : visit ? 'Village' : 'Crew';
+  const back = preview ? 'Achievements' : visit || subview ? 'Village' : 'Crew';
+  function goBack() {
+    if (subview) navigate(undefined);
+    else show(back);
+  }
   const nested = page !== 'Crew' && page !== 'Wardrobe' && page !== 'Scrapbook';
   const { names, favourite, change } = crew;
   return (
@@ -161,17 +200,17 @@ export function CrewPanel({ crew, close, initial = 'Crew' }: { crew: Crew; close
       onKeyDown={event => {
         if (nested && event.key === 'Escape') {
           event.stopPropagation();
-          show(back);
+          goBack();
         }
       }}
     >
       <header>
         {nested ? (
           <>
-            <button key={`back-${back}`} type="button" autoFocus aria-label={`Back to ${back}`} onClick={() => show(back)}>
+            <button key={`back-${back}`} type="button" autoFocus aria-label={`Back to ${back}`} onClick={goBack}>
               <Icon name="back" />
             </button>
-            <strong>{title}</strong>
+            <strong>{subview ?? title}</strong>
           </>
         ) : (
           (['Crew', 'Wardrobe', 'Scrapbook'] as const).map(label => (
@@ -251,7 +290,7 @@ export function CrewPanel({ crew, close, initial = 'Crew' }: { crew: Crew; close
               </nav>
             </>
           ) : page === 'Village' ? (
-            <Village crew={crew} visit={pet => show({ visit: pet })} />
+            <Village crew={crew} visit={pet => show({ visit: pet })} subview={subview} navigate={navigate} />
           ) : page === 'Care' || visit ? (
             <CarePanel crew={crew} pet={visit ? page.visit : favourite} />
           ) : page === 'Shinies' ? (

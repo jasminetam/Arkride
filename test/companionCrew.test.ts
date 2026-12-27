@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   achievement,
+  befriend,
+  bond,
   collectionOf,
   decorate,
   drawShiny,
@@ -34,6 +36,54 @@ function progressCrew(record: CrewRecord, snapshot: CompanionState) {
 function event(at: number, kind: PetEvent['kind'], project = 'garden'): PetEvent {
   return { id: `event-${at}`, at, kind, project, workers: 0 };
 }
+
+test('shared play is symmetric and unlocks exactly at 2, 5 and 9 starts without affecting other pairs', () => {
+  const crew = newCrew(0);
+  const levels = [0, 0, 1, 1, 1, 2, 2, 2, 2, 3];
+  assert.equal(befriend(crew, 'mint', 'mint'), crew.bonds);
+  for (let points = 0; points <= 9; points++) {
+    assert.deepEqual(bond(crew, 'orange', 'mint'), { points, level: levels[points] });
+    assert.deepEqual(bond(crew, 'mint', 'orange'), bond(crew, 'orange', 'mint'));
+    assert.deepEqual(bond(crew, 'mint', 'blue'), { points: 0, level: 0 });
+    const previous = crew.bonds;
+    crew.bonds = points % 2 ? befriend(crew, 'mint', 'orange') : befriend(crew, 'orange', 'mint');
+    if (points === 9) assert.equal(crew.bonds, previous);
+    else assert.equal(bond({ ...crew, bonds: previous }, 'orange', 'mint').points, points);
+  }
+  assert.equal(bond(crew, 'orange', 'orange').level, 0);
+  assert.deepEqual(crew.pending, []);
+});
+
+test('all ten friendships and the simulated weather survive reload with no passive progress or decay', () => {
+  const crew = newCrew(0);
+  crew.weather = 'Snow';
+  crew.rain = true;
+  let n = 0;
+  for (const a of pets)
+    for (const b of pets)
+      if (a < b) {
+        const points = (n++ % 9) + 1;
+        for (let i = 0; i < points; i++) crew.bonds = befriend(crew, b, a);
+      }
+  const restored = restoreCrew(JSON.parse(JSON.stringify(crew)), 99999999);
+  assert.equal(restored.weather, 'Snow');
+  assert.equal(restored.rain, true);
+  assert.equal(Object.keys(restored.bonds).length, 10);
+  const after = progressCrew(restored, { ...state, petEvents: [event(4, 'pass'), event(5, 'handoff')] });
+  n = 0;
+  for (const a of pets) for (const b of pets) if (a < b) assert.equal(bond(after, a, b).points, (n++ % 9) + 1);
+});
+
+test('old saves retain rainy days in Auto and invalid friendship data cannot unlock games', () => {
+  const legacy = { favourite: 'orange', adoptedAt: 4, rain: true };
+  const before = restoreCrew(legacy, 8);
+  assert.equal(before.weather, 'Auto');
+  assert.equal(before.rain, true);
+  assert.deepEqual(before.bonds, {});
+  const restored = restoreCrew({ ...legacy, weather: 'Heat', bonds: { 'blue:mint': 17, 'blue:gold': '9', 'blue:purple': 2.7, 'blue:orange': -2, 'mint:mint': 9, 'mint:unknown': 8 } }, 8);
+  assert.equal(restored.weather, 'Auto');
+  assert.deepEqual(restored.bonds, { 'blue:mint': 9 });
+});
 
 // UUID-shaped fixtures, never a random draw or a wall-clock dependency.
 const finishes = Array.from({ length: 256 }, (_, i) => ({ ...event(i + 1, 'complete'), id: `e30fc7af-842d-4d56-a301-${i.toString(16).padStart(12, '0')}` }));

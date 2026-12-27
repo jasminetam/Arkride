@@ -13,6 +13,79 @@
 .crew-art {
   color: var(--crew-color);
 }
+.companion-guest {
+  position: relative;
+  height: 100%;
+  user-select: none;
+  pointer-events: none;
+}
+.companion-guest .wardrobe-pet {
+  position: absolute;
+  width: 94%;
+  left: 3%;
+  bottom: 17px;
+  filter: drop-shadow(0 2px 1px #17121a99);
+  transform-origin: 50% 92%;
+}
+.companion-guest .guest-heart {
+  position: absolute;
+  right: 6px;
+  top: 4px;
+}
+.companion-guest span {
+  position: absolute;
+  bottom: 1px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 94px;
+  padding: 1px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 11px/14px system-ui;
+  border-radius: 9px;
+  background: #171320eb;
+  color: white;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .companion-guest:is([data-phase='#left'], [data-phase='#right']) .wardrobe-pet {
+    animation: guest-walk 0.66s ease-in-out infinite;
+  }
+  .companion-guest[data-phase='#left'] .wardrobe-pet {
+    --lean: -3deg;
+  }
+  .companion-guest[data-phase='#visit'] .wardrobe-pet {
+    animation: guest-greet 0.48s ease-out 2;
+  }
+  .companion-guest .guest-heart {
+    animation: guest-love 0.48s ease-out;
+  }
+}
+@keyframes guest-walk {
+  25%,
+  75% {
+    transform: translateY(-3px) rotate(var(--lean, 3deg));
+  }
+  50% {
+    transform: scale(1.02, 0.96);
+  }
+}
+@keyframes guest-greet {
+  25% {
+    transform: scale(1.06, 0.94);
+  }
+  60% {
+    transform: translateY(-5px) rotate(5deg);
+  }
+}
+@keyframes guest-love {
+  from {
+    transform: translate(-6px, 10px) scale(0.2);
+  }
+  70% {
+    transform: scale(1.14);
+  }
+}
 .crew-panel {
   position: absolute;
   inset: 4px;

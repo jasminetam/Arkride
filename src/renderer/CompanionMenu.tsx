@@ -6,13 +6,16 @@ import { menuHandlers } from './Menu.tsx';
 export type DesktopMode = CompanionDock | 'focus';
 interface MenuProps {
   sessionsOpen: boolean;
+  explore: boolean;
+  reduced: boolean;
+  toggleExplore: () => void;
   mode: DesktopMode;
   change: (mode: DesktopMode) => void;
   prompt: () => void;
   crew: () => void;
 }
 
-export function CompanionMenu({ mode, change, prompt, crew, sessionsOpen }: MenuProps) {
+export function CompanionMenu({ mode, change, prompt, crew, sessionsOpen, explore, reduced, toggleExplore }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const menu = ref.current!;
@@ -63,6 +66,17 @@ export function CompanionMenu({ mode, change, prompt, crew, sessionsOpen }: Menu
             <Icon name="account" /> My crew
           </button>
           <hr />
+          <button
+            role="menuitemcheckbox"
+            aria-checked={explore}
+            disabled={!explore && reduced}
+            onClick={toggleExplore}
+            title={reduced ? 'Desktop exploration pauses when reduced motion is on' : undefined}
+          >
+            <Icon name="globe" />
+            {explore ? 'Call pets home' : 'Explore desktop'}
+            {reduced ? <span className="faint">Reduced motion</span> : explore ? <Icon name="check" /> : mode !== 'free' && <span className="faint">When free</span>}
+          </button>
           {(['focus', 'pocket', 'window'] as const).map(item => (
             <button key={item} role="menuitemradio" aria-checked={mode === item} onClick={() => change(item)}>
               <Icon name={item === 'focus' ? 'collapse' : item === 'pocket' ? 'archive' : 'pin'} />

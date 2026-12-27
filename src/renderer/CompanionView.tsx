@@ -153,6 +153,14 @@ function Desktop() {
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const crew = useCrew(state);
   const [mode, setMode] = useState<DesktopMode>('free');
+  const [explore, setExplore] = useState(false);
+  const [motion] = useState(() => matchMedia('(prefers-reduced-motion: reduce)'));
+  const [reduced, setReduced] = useState(motion.matches);
+  useEffect(() => {
+    const update = () => setReduced(motion.matches);
+    motion.addEventListener('change', update);
+    return () => motion.removeEventListener('change', update);
+  }, [motion]);
   const [panel, setPanel] = useState<'Crew' | 'Rewards' | { target?: CompanionRow; files: File[] }>();
   const [ready, setReady] = useState(!window.companion);
   const [workshop, setWorkshop] = useState(false);
@@ -265,6 +273,13 @@ function Desktop() {
   const scene = quiet ? 'idle' : (fixed?.scene ?? companionScene(state));
   const covered = !!expanded || !!panel;
   const talking = state.mood !== 'idle';
+  const available = ready && !fixed && !talking && !covered && !quiet && !dragging && !dropping && !briefing && !menu && !workshop;
+  const roaming = explore && available && mode === 'free' && !reduced ? crew.favourite : null;
+  useEffect(() => {
+    if (!roaming) return;
+    window.companion?.roam(roaming);
+    return () => window.companion?.roam(null);
+  }, [roaming]);
   const others = said.companions?.reduce((count, card) => (card.workerId === undefined ? count - 1 : count), said.others) ?? said.others;
 
   return (
@@ -321,7 +336,7 @@ function Desktop() {
         crew={crew}
         dragging={dragging}
       />
-      <RewardReveal crew={crew} available={ready && !fixed && !talking && !covered && !quiet && !dragging && !dropping && !briefing && !menu && !workshop} open={() => setPanel('Rewards')} />
+      <RewardReveal crew={crew} available={available} open={() => setPanel('Rewards')} />
       {!covered && !quiet && briefing && !talking && (
         <button className="bubble on briefing" onClick={() => setBriefing(undefined)} aria-label={`Dismiss briefing: ${briefing}`}>
           <strong>While you were away</strong>
@@ -362,7 +377,16 @@ function Desktop() {
       />
       {expanded && state.sessions && <Sessions rows={state.sessions} initialId={expanded.initialId} collapse={() => setExpanded(undefined)} />}
       {typeof panel === 'string' ? <CrewPanel crew={crew} close={close} initial={panel} /> : panel && <CompanionPrompt {...panel} close={close} />}
-      <CompanionMenu mode={mode} change={change} prompt={() => prompt()} crew={() => setPanel('Crew')} sessionsOpen={!!expanded} />
+      <CompanionMenu
+        mode={mode}
+        change={change}
+        prompt={() => prompt()}
+        crew={() => setPanel('Crew')}
+        sessionsOpen={!!expanded}
+        explore={explore}
+        reduced={reduced}
+        toggleExplore={() => setExplore(active => !active)}
+      />
     </main>
   );
 }
