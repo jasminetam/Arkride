@@ -1,0 +1,173 @@
+.reward-reveal {
+  position: absolute;
+  inset: auto 8px 156px;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  background: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--warn) 50%, var(--line));
+  border-radius: 12px;
+  pointer-events: none;
+}
+.reward-reveal button {
+  pointer-events: auto;
+  background: none;
+  border: none;
+  border-radius: 11px;
+  color: var(--fg);
+}
+.reward-reveal button:first-child {
+  flex: 1;
+  padding: 8px 0 8px 7px;
+  white-space: normal;
+  text-align: left;
+  line-height: 1.35;
+}
+.reward-emblem {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 68px;
+  height: 68px;
+  pointer-events: none;
+}
+.reward-history .reward-emblem,
+.reward-prize {
+  background: radial-gradient(circle, #583725, transparent 71%);
+}
+.reward-emblem .wardrobe-pet {
+  --accent: var(--crew-color);
+}
+.reward-emblem > * {
+  grid-area: 1 / 1;
+  width: 100%;
+}
+.reward-emblem svg {
+  display: block;
+  width: 100%;
+}
+.reward-prize > svg,
+.reward-history .reward-emblem > svg {
+  margin: auto;
+  width: 80%;
+}
+.reward-emblem .reward-gift {
+  display: none;
+}
+.reward-copy,
+.reward-history {
+  font-size: 12px;
+  color: var(--muted);
+}
+.reward-copy > span {
+  color: var(--warn);
+  font-weight: 600;
+}
+.reward-copy strong,
+.reward-history li strong {
+  display: block;
+  color: var(--fg);
+  font-size: 14px;
+  margin-block: 2px;
+}
+.reward-history {
+  padding: 0;
+  margin: 0;
+}
+.reward-history li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-block: 3px;
+}
+.reward-history li + li {
+  border-top: 1px solid var(--line);
+}
+.reward-history .reward-emblem {
+  width: 54px;
+  height: 54px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .reward-reveal {
+    animation: reward-arrive 220ms var(--settle) both;
+  }
+  .reward-emblem .reward-gift {
+    display: block;
+    overflow: visible;
+    animation: reward-deliver 280ms 280ms var(--settle) both;
+  }
+  .reward-box,
+  .reward-lid,
+  .reward-stars {
+    transform-origin: center;
+  }
+  .reward-box {
+    transform-origin: 50% 90%;
+    animation: reward-spring 750ms ease-in-out both;
+  }
+  .reward-lid {
+    animation: reward-open 300ms 400ms ease-out both;
+  }
+  .reward-stars {
+    animation: reward-scatter 620ms 420ms ease-out both;
+  }
+  .reward-prize {
+    animation: reward-pop 370ms 520ms cubic-bezier(0.2, 0.9, 0.35, 1.35) both;
+  }
+  .reward-copy {
+    animation: reward-arrive 250ms 620ms var(--settle) both;
+  }
+}
+@keyframes reward-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes reward-deliver {
+  from {
+    transform: translateX(74px);
+  }
+}
+@keyframes reward-spring {
+  30% {
+    transform: rotate(-6deg);
+  }
+  52% {
+    transform: scale(1.06, 0.85) rotate(4deg);
+  }
+  68% {
+    transform: scale(0.96, 1.06);
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(8px) scale(0.7);
+  }
+}
+@keyframes reward-open {
+  to {
+    opacity: 0;
+    transform: translate(9px, -17px) rotate(26deg);
+  }
+}
+@keyframes reward-scatter {
+  from {
+    opacity: 0;
+    transform: scale(0.35) rotate(-25deg);
+  }
+  30% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.2) rotate(14deg);
+  }
+}
+@keyframes reward-pop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.35);
+  }
+}

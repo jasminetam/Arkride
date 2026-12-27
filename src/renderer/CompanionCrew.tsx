@@ -1,5 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Achievements } from './CompanionAchievements.tsx';
+import { EvolutionArt, EvolutionPanel } from './CompanionEvolution.tsx';
+import { HabitatEditor } from './CompanionHabitat.tsx';
+import { RewardHistory } from './CompanionRewards.tsx';
 import type { CompanionState } from '../shared/companion.ts';
 import {
   collectionOf,
@@ -16,6 +19,7 @@ import {
   type Gear,
   type Outfit,
   type Pet,
+  type Reward,
   type Slot,
 } from './companionCrew.ts';
 import { OutfitArt } from './CompanionOutfit.tsx';
@@ -23,7 +27,7 @@ import { Icon } from './Icon.tsx';
 import './companionCrew.css';
 
 const key = 'arkride.companion.crew.v1';
-const colors = { orange: '#ff892f', mint: '#64e4b6', gold: '#ffda42', purple: '#c49bff', blue: '#68bcff' };
+export const colors = { orange: '#ff892f', mint: '#64e4b6', gold: '#ffda42', purple: '#c49bff', blue: '#68bcff' };
 const roles = { orange: 'Organizer', mint: 'Perfectionist', gold: 'Fireball', purple: 'Bookworm', blue: 'Engineer' };
 const memories: Record<string, string> = {
   commit: 'Parcel shipped',
@@ -40,6 +44,7 @@ export interface Crew extends CrewRecord {
   project?: string;
   groupUnlocked: boolean;
   change: (patch: Partial<CrewRecord>) => void;
+  acknowledge: (items: readonly Reward[]) => void;
   unsaved: boolean;
 }
 
@@ -93,6 +98,7 @@ export function useCrew(state: CompanionState): Crew {
     groupUnlocked: record.earned.includes('Captain’s hat'),
     style: { '--crew-color': colors[record.favourite] } as CSSProperties,
     change: patch => set(current => ({ ...current, ...patch })),
+    acknowledge: items => set(current => ({ ...current, pending: current.pending.filter(item => !items.includes(item)) })),
     unsaved,
   };
 }
@@ -117,20 +123,27 @@ function Portrait({ pet }: { pet: Pet }) {
   );
 }
 
-export function CrewPanel({ crew, close }: { crew: Crew; close: () => void }) {
-  const [page, show] = useState<'Crew' | 'Wardrobe' | 'Scrapbook' | 'Achievements' | { tryOn: Gear }>('Crew');
+const dashboard = [
+  ['Home', 'M1 8l7-6 7 6M3 7v7h10V7M7 14V9h2v5'],
+  ['Evolutions', 'M6 3l1.5 4L12 9l-4.5 1.5L6 15l-1.5-4.5L1 9l3.5-2zM13 1v4m-2-2h4'],
+  ['Rewards', 'M1 6h14v3H1zM3 9v5h10V9M8 6v8M8 6C1 6 2-2 8 6C14-2 15 6 8 6'],
+  ['Achievements', 'M4 2h8v4a4 4 0 0 1-8 0zM4 4H1q0 5 4 5m7-5h3q0 5-4 5M8 10v4m-3 0h6'],
+] as const;
+type Section = (typeof dashboard)[number][0];
+export function CrewPanel({ crew, close, initial = 'Crew' }: { crew: Crew; close: () => void; initial?: 'Crew' | 'Rewards' }) {
+  const [page, show] = useState<'Crew' | 'Wardrobe' | 'Scrapbook' | Section | { tryOn: Gear }>(initial);
   const preview = typeof page === 'object';
   const lastLink = useRef<HTMLButtonElement | null>(null);
-  const awardsButton = useRef<HTMLButtonElement>(null);
+  const sections = useRef<HTMLElement>(null);
   const previous = useRef(page);
   useLayoutEffect(() => {
     if (page === 'Achievements' && typeof previous.current === 'object') lastLink.current?.focus();
-    if (page === 'Crew' && previous.current === 'Achievements') awardsButton.current?.focus();
+    if (page === 'Crew' && typeof previous.current === 'string') sections.current?.querySelector<HTMLButtonElement>(`[data-section="${previous.current}"]`)?.focus();
     previous.current = page;
   }, [page]);
   const back = preview ? 'Achievements' : 'Crew';
-  const nested = preview || page === 'Achievements';
-  const { names, favourite, change, project } = crew;
+  const nested = page !== 'Crew' && page !== 'Wardrobe' && page !== 'Scrapbook';
+  const { names, favourite, change } = crew;
   return (
     <section
       className="crew-panel"
@@ -148,7 +161,7 @@ export function CrewPanel({ crew, close }: { crew: Crew; close: () => void }) {
             <button key={back} type="button" autoFocus aria-label={`Back to ${back}`} onClick={() => show(back)}>
               <Icon name="back" />
             </button>
-            <strong>{preview ? 'Wardrobe' : 'Achievements'}</strong>
+            <strong>{preview ? 'Wardrobe' : page}</strong>
           </>
         ) : (
           (['Crew', 'Wardrobe', 'Scrapbook'] as const).map(label => (
@@ -161,7 +174,7 @@ export function CrewPanel({ crew, close }: { crew: Crew; close: () => void }) {
           <Icon name="close" />
         </button>
       </header>
-      {nested && (
+      {(page === 'Achievements' || preview) && (
         <div className="crew-scroll" hidden={preview}>
           <Achievements
             crew={crew}
@@ -207,15 +220,23 @@ export function CrewPanel({ crew, close }: { crew: Crew; close: () => void }) {
               <label className="crew-weather">
                 <input type="checkbox" checked={crew.rain} onChange={event => change({ rain: event.target.checked })} /> Rainy day
               </label>
-              <p>{project ? habitat(project).label : 'Open a project for its habitat'}</p>
-              <button ref={awardsButton} className="crew-awards" type="button" onClick={() => show('Achievements')}>
-                <Icon name="skill" /> Achievements{' '}
-                <span>
-                  {crew.earned.length}/{gear.length}
-                </span>
-                <Icon name="chevron" />
-              </button>
+              <nav ref={sections} className="crew-dashboard" aria-label="Crew activities">
+                {dashboard.map(([section, path]) => (
+                  <button key={section} type="button" data-section={section} onClick={() => show(section)}>
+                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d={path} />
+                    </svg>
+                    {section}
+                  </button>
+                ))}
+              </nav>
             </>
+          ) : page === 'Home' ? (
+            <HabitatEditor key={crew.project} crew={crew} />
+          ) : page === 'Evolutions' ? (
+            <EvolutionPanel crew={crew} />
+          ) : page === 'Rewards' ? (
+            <RewardHistory crew={crew} />
           ) : preview || page === 'Wardrobe' ? (
             <Wardrobe crew={crew} initial={preview ? page.tryOn : undefined} />
           ) : (
@@ -285,7 +306,7 @@ function Wardrobe({ crew, initial }: { crew: Crew; initial?: Gear }) {
         ))}
       </div>
       <div className="wardrobe-preview">
-        <Preview animate pet={favourite} outfit={!removed && !wearing ? { ...outfit, [slot]: item } : outfit} />
+        <Preview animate pet={favourite} evolved={crew.evolved.includes(favourite)} outfit={!removed && !wearing ? { ...outfit, [slot]: item } : outfit} />
         <div className="wardrobe-caption">
           <div aria-live="polite">
             <p className="ellipsis">
@@ -333,7 +354,7 @@ function Wardrobe({ crew, initial }: { crew: Crew; initial?: Gear }) {
                 setRemoved(false);
               }}
             >
-              <Preview pet={favourite} outfit={{ [slot]: choice }} />
+              <Preview pet={favourite} evolved={crew.evolved.includes(favourite)} outfit={{ [slot]: choice }} />
               {worn ? (
                 <Icon name="check" />
               ) : (
@@ -353,7 +374,7 @@ function Wardrobe({ crew, initial }: { crew: Crew; initial?: Gear }) {
 }
 
 /** Static resting pose; the dressing room and desktop share signatures and outfit layers. */
-function Preview({ pet, outfit, animate = false }: { pet: Pet; outfit: Outfit; animate?: boolean }) {
+export function Preview({ pet, outfit, animate = false, evolved = false }: { pet: Pet; outfit: Outfit; animate?: boolean; evolved?: boolean }) {
   return (
     <svg className="wardrobe-pet" viewBox="54 16 152 126" aria-hidden="true">
       <path className="solid" d="M130 60V45" />
@@ -368,7 +389,7 @@ function Preview({ pet, outfit, animate = false }: { pet: Pet; outfit: Outfit; a
       <ellipse className="eye" cx="141" cy="89" rx="4.5" ry="6" />
       <path className="ring" d="M84 100a46 11 0 0 0 92 0" />
       <g className="crew-art" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="#15141a">
-        <Signature pet={pet} outfit={outfit} />
+        {evolved ? <EvolutionArt pet={pet} animate={animate} /> : <Signature pet={pet} outfit={outfit} />}
         <OutfitArt outfit={outfit} animate={animate} />
       </g>
       <circle className="shell" cx="88" cy="106" r="8.5" />
@@ -450,10 +471,20 @@ function Signature({ pet, outfit }: { pet: Pet; outfit: Outfit }) {
   }
 }
 
-function Habitat({ project, collected }: { project: string; collected: boolean }) {
-  const { color, souvenir } = habitat(project);
+export function ProjectSouvenir({ crew }: { crew: Crew }) {
+  if (!crew.project) return null;
+  const { color, souvenir } = habitat(crew.project);
+  const collected = crew.souvenirs.includes(crew.project);
   return (
-    <g transform="translate(75 137)" stroke={color}>
+    <g
+      transform={crew.rooms[crew.project] ? 'translate(219 68) scale(.86)' : 'translate(75 137)'}
+      stroke={color}
+      fill="#15141a"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      pointerEvents="none"
+    >
       <path d="M-28 2q22-7 48 0q-22 5-48 0z" />
       {souvenir === 'Clover' ? (
         <path d="M-12 0q-12-4-11-15 10 0 11 15-1-22 12-22Q0-7-12 0z" />
@@ -485,8 +516,7 @@ export function CrewArt({ crew, animate }: { crew: Crew; animate: boolean }) {
   const outfit = crew.outfits[crew.favourite] ?? {};
   return (
     <g className="crew-art" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="#15141a" pointerEvents="none">
-      {crew.project && <Habitat project={crew.project} collected={crew.souvenirs.includes(crew.project)} />}
-      <Signature pet={crew.favourite} outfit={outfit} />
+      {crew.evolved.includes(crew.favourite) ? <EvolutionArt pet={crew.favourite} animate={animate} /> : <Signature pet={crew.favourite} outfit={outfit} />}
       <OutfitArt outfit={outfit} animate={animate} />
     </g>
   );

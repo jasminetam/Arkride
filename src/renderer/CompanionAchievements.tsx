@@ -1,5 +1,5 @@
 import type { Crew } from './CompanionCrew.tsx';
-import { achievement, collectionOf, gear, type Gear } from './companionCrew.ts';
+import { achievement, collectionOf, gear, furniture, pets, rewardName, unlockHint, unlocked, type Gear, type Reward } from './companionCrew.ts';
 import { festivalWindow } from './companionFestivals.ts';
 import './companionAchievements.css';
 
@@ -7,6 +7,31 @@ const collections = (['Legendary', 'Halloween', 'Christmas', 'Lunar New Year', '
   name,
   items: gear.filter(item => collectionOf(item) === name),
 }));
+
+function Unlocks({ crew, title, items }: { crew: Crew; title: string; items: readonly Reward[] }) {
+  return (
+    <details>
+      <summary>
+        <span>
+          {items.filter(item => unlocked(crew, item)).length} / {items.length}
+        </span>
+        {title}
+      </summary>
+      {items.map(item => {
+        const earned = unlocked(crew, item);
+        return (
+          <div key={item} className="achievement-item">
+            <div className="achievement-line">
+              <b>{rewardName(item)}</b>
+              <span className={earned ? 'ok-text' : 'faint'}>{earned ? 'Earned' : 'Locked'}</span>
+            </div>
+            <p>{unlockHint(crew, item)}</p>
+          </div>
+        );
+      })}
+    </details>
+  );
+}
 
 export function Achievements({ crew, tryOn }: { crew: Crew; tryOn: (item: Gear) => void }) {
   return (
@@ -28,6 +53,8 @@ export function Achievements({ crew, tryOn }: { crew: Crew; tryOn: (item: Gear) 
         <span className={crew.groupUnlocked ? 'ok-text' : 'faint'}>{crew.groupUnlocked ? 'Earned' : 'Locked'}</span>
       </div>
       <p>Run five workers in one session.</p>
+      <Unlocks crew={crew} title="Evolutions" items={pets} />
+      <Unlocks crew={crew} title="Furniture" items={furniture} />
       {collections.map(({ name, items }, group) => (
         <details key={name} open>
           <summary>

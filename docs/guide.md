@@ -66,7 +66,21 @@ After at least a minute away from the Arkride window, returning to it briefly sh
 
 **Wardrobe.** Each pet can wear one costume and one accessory. Choose a favourite in **Crew**, then open **Wardrobe**. Select **Costumes** or **Accessories** and browse **Classic**, **Seasonal** or **Legendary**. Select a picture to preview the item on your pet. Choose **Wear** to replace just that slot, or select a checked item and choose **Take off**. Switch favourites to dress another pet. Each remembers its own outfit.
 
-**Achievements.** Open **My crew → Crew → Achievements** to check all 26 items, your bug fixes and project souvenirs, and the group routine. Expand a collection for the requirements and progress of each item. Choose **Try on** to preview even a locked item without changing your outfit. The back arrow returns to your progress.
+**Rewards.** When the pet earns something, a silent gift opens above it. Several unlocks can arrive together. Click the gift for the full list or dismiss it with the cross. It waits until the pet is idle, menus and cards are closed, and Focus and Pocket modes are off. **My crew → Crew → Rewards** shows past unlocks, newest first. Nothing equips itself. Closing the companion before the reveal finishes keeps the gift for next time.
+
+**Home.** Each project has its own room. Check the label in **My crew → Crew → Home** before decorating: it follows the displayed session or the most recent project activity the pet saw. With no project yet, you’re decorating **Personal home**. Select **Left**, **Right**, **Wall** or **Floor**, choose a picture and press **Place**. Use **Clear** to put it away. A piece can appear on only one side in the same room; select it on the other side to move or swap it. The room appears behind the idle pet and steps aside for larger activities.
+
+Start with an oak stool, a fern, a star print and a braided rug. A passing test earns the reading chair, a commit earns the tiny desk and a worker handoff earns the cuckoo clock. Collect project souvenirs for a fish tank, bookshelf and moon lamp. Detected fixes earn the lava lamp and cloud rug.
+
+**Legendary evolutions.** Select a favourite in **Crew**, then open **Evolutions**. Preview any form, choose **Evolve** for your favourite once it’s earned, or **Revert** to switch back. Pets keep their names, outfits and individual form choices. A form changes appearance and which idle actions you see most often, not how tasks run.
+
+- Orange becomes the **Solar marshal** after five workers run in one session.
+- Mint becomes the **Jade sage** after the first detected fix.
+- Gold becomes the **Thunder comet** after a passing test.
+- Purple becomes the **Astral scribe** after three project souvenirs.
+- Blue becomes the **Titan mechanic** after the first commit.
+
+**Achievements.** Open **My crew → Crew → Achievements** to check all 26 wardrobe items, 12 furnishings, five evolutions, bug fixes, project souvenirs and the group routine. Expand a collection for the requirements and progress of each item. Choose **Try on** to preview even a locked outfit without changing yours. The back arrow returns to your progress.
 
 The star cape and bow tie are yours to start with. Pass a test for the bee suit or finish a worker handoff for the sprout. A first commit unlocks the backpack, five workers unlock the captain’s hat and a rare group routine, a release unlocks the rocket suit and a recovery unlocks the bandage. Collect project souvenirs for the garden cloak, pilot goggles, moon suit, orbit ring and royal robe. Detected fixes earn the wizard hat, flower crown, dragon suit and eventually the golden net at 100 fixes.
 

@@ -71,16 +71,28 @@
 .crew-scroll > * {
   flex-shrink: 0;
 }
-.crew-awards {
-  margin-top: auto;
-  padding: 6px 8px;
-  font-weight: 600;
+/* These full-width activities bring their own set. Keep the foreground legible. */
+.stage:has(.workshop, [data-life='fish'], [data-life='edge'], [data-life='cards'], [data-life='fort'], [data-life='gifts'], [data-life='ghosts']) .home-background {
+  display: none;
 }
-.crew-awards span {
-  margin-left: auto;
-  color: var(--fg);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
+.crew-dashboard {
+  display:grid;
+  gap:5px;
+  grid-template-columns:1fr 1fr;
+  margin-top:auto;
+}
+.crew-dashboard button {
+  font-size:12px;
+  font-weight:600;
+  padding:6px;
+  gap:5px;
+}
+.crew-dashboard svg {
+  flex-shrink:0;
+}
+.crew-scroll:has(.crew-dashboard) {
+  flex:1;
+  gap:5px;
 }
 .crew-scroll:has(.wardrobe-grid) {
   flex: 1;

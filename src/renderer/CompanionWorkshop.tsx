@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import type { CompanionState } from '../shared/companion.ts';
 import type { Crew } from './CompanionCrew.tsx';
 import { planWorkshop, workshopScene, type Scene } from './companionWorkshop.ts';
@@ -258,7 +258,7 @@ function Props({ scene, team }: { scene: Scene; team: boolean }) {
   }
 }
 
-export function Workshop({ state, crew }: { state: CompanionState; crew: Crew }) {
+export function Workshop({ state, crew, onScene }: { state: CompanionState; crew: Crew; onScene?: (active: boolean) => void }) {
   const [plan, setPlan] = useState(() => planWorkshop(undefined, state, crew.groupUnlocked, Date.now()));
   const until = plan.cues[0]?.until;
   useEffect(() => {
@@ -271,6 +271,12 @@ export function Workshop({ state, crew }: { state: CompanionState; crew: Crew })
     return () => window.clearTimeout(timer);
   }, [state, plan, until, crew.groupUnlocked]);
   const scene = workshopScene(plan);
+  const active = !!scene;
+  useLayoutEffect(() => {
+    if (!active || !onScene) return;
+    onScene(true);
+    return () => onScene(false);
+  }, [active, onScene]);
   if (!scene) return null;
   return (
     <g className="workshop" data-workshop={scene} transform="translate(6 5)" aria-hidden="true">

@@ -1,6 +1,24 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { achievement, collectionOf, gear, habitat, newCrew, progressCrew as atDate, requirement, restoreCrew, slotOf, toggleGear, type CrewRecord } from '../src/renderer/companionCrew.ts';
+import {
+  achievement,
+  collectionOf,
+  decorate,
+  furniture,
+  gear,
+  habitat,
+  newCrew,
+  progressCrew as atDate,
+  requirement,
+  restoreCrew,
+  rewardName,
+  slotOf,
+  toggleEvolution,
+  toggleGear,
+  unlocked,
+  unlockHint,
+  type CrewRecord,
+} from '../src/renderer/companionCrew.ts';
 import type { CompanionState, PetEvent } from '../src/shared/companion.ts';
 
 const state: CompanionState = { mood: 'running', title: 'Demo', detail: '', workers: 0, others: 0 };
@@ -11,6 +29,134 @@ function progressCrew(record: CrewRecord, snapshot: CompanionState) {
 function event(at: number, kind: PetEvent['kind'], project = 'garden'): PetEvent {
   return { id: `event-${at}`, at, kind, project, workers: 0 };
 }
+
+test('a burst queues only new gear, furniture and forms; replay and reload cannot celebrate acknowledged rewards again', () => {
+  const initial = newCrew(7);
+  assert.deepEqual(initial.history, []);
+  assert.deepEqual(initial.pending, []);
+  assert.deepEqual(
+    furniture.filter(item => unlocked(initial, item)),
+    ['Oak stool', 'Fern pot', 'Star print', 'Braided rug'],
+  );
+  const petEvents = [event(1, 'commit'), event(2, 'pass'), event(3, 'pass')];
+  const first = progressCrew(initial, { ...state, petEvents });
+  assert.deepEqual(first.pending, ['Bee suit', 'Reading chair', 'gold', 'Backpack', 'Tiny desk', 'blue']);
+  assert.deepEqual(first.history, first.pending);
+  assert.deepEqual(first.evolved, []);
+  assert.deepEqual(first.rooms, {});
+  assert.equal(progressCrew(first, { ...state, petEvents }), first);
+  const next = progressCrew(first, { ...state, petEvents: [...petEvents, event(4, 'bug')] });
+  const latest = ['Wizard hat', 'Lava lamp', 'mint'];
+  assert.deepEqual(next.pending, [...first.pending, ...latest]);
+  assert.deepEqual(next.history, [...latest, ...first.history]);
+  const restored = restoreCrew(JSON.parse(JSON.stringify(next)), 20);
+  assert.deepEqual(restored, next);
+  restored.pending = restored.pending.filter(item => !first.pending.includes(item));
+  const replayed = progressCrew(restoreCrew(restored, 30), { ...state, petEvents: [...petEvents, event(4, 'bug'), event(5, 'commit')] });
+  assert.deepEqual(replayed.pending, latest);
+  assert.deepEqual(replayed.history, next.history);
+  replayed.pending = [];
+  assert.deepEqual(restoreCrew(replayed, 50).pending, []);
+});
+
+test('legacy saves archive unlocked furniture and forms without retroactive celebrations', () => {
+  const old = { adoptedAt: 5, favourite: 'mint', earned: ['Backpack', 'Captain’s hat'], bugs: ['fix'], souvenirs: ['a', 'b', 'c'], scrapbook: [event(8, 'handoff'), event(7, 'pass')] };
+  const restored = restoreCrew(old, 100);
+  assert.deepEqual(restored.pending, []);
+  assert.deepEqual(restored.rooms, {});
+  assert.deepEqual(restored.evolved, []);
+  assert.deepEqual(
+    new Set(restored.history),
+    new Set([
+      'Backpack',
+      'Tiny desk',
+      'blue',
+      'Captain’s hat',
+      'orange',
+      'Wizard hat',
+      'Lava lamp',
+      'mint',
+      'Garden cloak',
+      'Pilot goggles',
+      'Fish tank',
+      'Moon suit',
+      'Bookshelf',
+      'purple',
+      'Bee suit',
+      'Reading chair',
+      'gold',
+      'Sprout',
+      'Cuckoo clock',
+    ]),
+  );
+  assert.equal(progressCrew(restored, { ...state, petEvents: [event(7, 'pass'), event(8, 'handoff')] }), restored);
+  const after = progressCrew(restored, { ...state, petEvents: [event(9, 'release')] });
+  assert.deepEqual(after.pending, ['Star forge', 'Rocket suit']);
+  assert.deepEqual(after.history, [...after.pending, ...restored.history]);
+});
+
+test('personal and project rooms stay separate; placement rejects locked, duplicate and misplaced decorations', () => {
+  const crew = newCrew(3);
+  assert.equal(decorate(crew, 'garden', 'left', 'Tiny desk'), crew.rooms);
+  assert.equal(decorate(crew, 'garden', 'wall', 'Oak stool'), crew.rooms);
+  assert.equal(decorate(crew, 'garden', 'right', 'Star print'), crew.rooms);
+  assert.equal(decorate(crew, 'garden', 'floor', 'Star print'), crew.rooms);
+  crew.rooms = decorate(crew, '', 'left', 'Oak stool');
+  crew.rooms = decorate(crew, 'garden', 'left', 'Oak stool');
+  crew.rooms = decorate(crew, 'garden', 'wall', 'Star print');
+  crew.rooms = decorate(crew, 'garden', 'floor', 'Braided rug');
+  const previous = crew.rooms;
+  crew.rooms = decorate(crew, 'garden', 'right', 'Oak stool');
+  assert.equal(previous.garden.left, 'Oak stool');
+  assert.equal(crew.rooms.garden.left, undefined);
+  crew.rooms = decorate(crew, 'orbit', 'left', 'Fern pot');
+  crew.rooms = decorate(crew, 'garden', 'wall', null);
+  assert.deepEqual(restoreCrew(JSON.parse(JSON.stringify(crew)), 100).rooms, {
+    '': { left: 'Oak stool' },
+    garden: { right: 'Oak stool', floor: 'Braided rug' },
+    orbit: { left: 'Fern pot' },
+  });
+  const rewarded = progressCrew(crew, { ...state, petEvents: [event(1, 'commit')] });
+  assert.equal(decorate(rewarded, 'garden', 'left', 'Tiny desk').garden.left, 'Tiny desk');
+  assert.equal(decorate(rewarded, 'orbit', 'left', null).orbit, undefined);
+});
+
+test('evolutions are opt-in per pet and survive favourite switches without changing gear', () => {
+  const initial = newCrew(1);
+  assert.equal(toggleEvolution(initial, 'orange'), initial.evolved);
+  assert.match(unlockHint(initial, 'orange'), /5 workers/);
+  assert.ok(unlockHint(initial, 'Bookshelf').includes('0/3'));
+  const crew = progressCrew(initial, { ...state, workers: 5, petEvents: [event(1, 'bug')] });
+  assert.equal(rewardName('orange'), 'Solar marshal');
+  assert.equal(rewardName('Lava lamp'), 'Lava lamp');
+  assert.equal(rewardName('Wizard hat'), 'Wizard hat');
+  crew.outfits = toggleGear(crew, 'Wizard hat');
+  crew.evolved = toggleEvolution(crew, 'orange');
+  crew.favourite = 'mint';
+  crew.evolved = toggleEvolution(crew, 'mint');
+  const restored = restoreCrew(JSON.parse(JSON.stringify(crew)), 5);
+  assert.deepEqual(restored.evolved, ['orange', 'mint']);
+  assert.deepEqual(toggleEvolution(restored, 'orange'), ['mint']);
+  assert.deepEqual(restored.outfits.orange, { accessory: 'Wizard hat' });
+});
+
+test('restoration strips invalid placements, locked forms and forged or repeated reward notices', () => {
+  const restored = restoreCrew(
+    {
+      ...newCrew(3),
+      earned: ['Backpack'],
+      rooms: { demo: { left: 'Tiny desk', right: 'Tiny desk', wall: 'Oak stool', floor: 'Cloud rug' } },
+      evolved: ['blue', 'blue', 'purple', 'bogus'],
+      pending: ['Backpack', 'Backpack', 'Oak stool', 'purple', 'bogus'],
+      history: ['blue', 'blue', 'Oak stool', 'bogus'],
+    },
+    5,
+  );
+  assert.deepEqual(restored.rooms, { demo: { left: 'Tiny desk' } });
+  assert.deepEqual(restored.evolved, ['blue']);
+  assert.deepEqual(restored.pending, ['Backpack']);
+  assert.deepEqual(restored.history, ['blue', 'Backpack', 'Tiny desk']);
+});
 
 test('holiday pairs are awarded on local date changes, and remain wearable after the window and restart', () => {
   let crew = newCrew(7);
@@ -23,6 +169,8 @@ test('holiday pairs are awarded on local date changes, and remain wearable after
     assert.equal(achievement(accessory, crew).current, 0);
     const holiday = atDate(crew, state, date);
     assert.deepEqual(holiday.earned, [...crew.earned, costume, accessory]);
+    assert.deepEqual(holiday.pending, [...crew.pending, accessory, costume]);
+    assert.deepEqual(holiday.history, [accessory, costume, ...crew.history]);
     assert.equal(atDate(holiday, state, date), holiday);
     assert.equal(collectionOf(costume), festival);
     assert.equal(collectionOf(accessory), festival);

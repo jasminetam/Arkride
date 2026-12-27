@@ -4,8 +4,11 @@ import { companionScene, companionWorkers, pickVariant, SCENES, VARIANTS, type V
 import { CompanionMenu, type DesktopMode } from './CompanionMenu.tsx';
 import { CompanionPrompt } from './CompanionPrompt.tsx';
 import { returnBriefing } from './companionBriefing.ts';
-import { useCrew, CrewPanel, CrewArt, type Crew } from './CompanionCrew.tsx';
-import { collectionOf } from './companionCrew.ts';
+import { useCrew, CrewPanel, CrewArt, ProjectSouvenir, type Crew } from './CompanionCrew.tsx';
+import { collectionOf, type Pet } from './companionCrew.ts';
+import { personality } from './CompanionEvolution.tsx';
+import { HabitatArt } from './CompanionHabitat.tsx';
+import { RewardReveal } from './CompanionRewards.tsx';
 import { Workshop } from './CompanionWorkshop.tsx';
 import { PetLife } from './CompanionLife.tsx';
 import { Icon, StatusGlyph } from './Icon.tsx';
@@ -111,7 +114,7 @@ const WAVE: Variant = {
   tracks: { handR: ['translate(6px,-24px)', 'translate(14px,-34px)', 'translate(4px,-34px)', 'translate(14px,-34px)', 'translate(6px,-24px)', '', '', ''] },
 };
 /** Picks variant after variant for a scene: random, no immediate repeat, asleep after a minute of idling. */
-function useVariants(scene: string, fixed: Variant | undefined) {
+function useVariants(scene: string, fixed: Variant | undefined, evolved?: Pet) {
   const since = useRef(0);
   const first = () => ({ scene, fixed, variant: fixed ?? (scene === 'waiting' ? WAVE : VARIANTS[scene]![0]!), turn: 0 });
   const [play, setPlay] = useState(first);
@@ -122,12 +125,17 @@ function useVariants(scene: string, fixed: Variant | undefined) {
   }, [scene]);
   const next = useCallback(
     () =>
-      setPlay(now => ({
-        ...now,
-        variant: fixed ?? pickVariant(now.scene, now.variant.name, now.scene === 'idle' && performance.now() - since.current > SLEEP_AFTER_MS),
-        turn: now.turn + 1,
-      })),
-    [fixed],
+      setPlay(now => {
+        const idle = now.scene === 'idle';
+        const asleep = idle && performance.now() - since.current > SLEEP_AFTER_MS;
+        let variant = fixed;
+        if (!fixed && idle && !asleep && evolved && now.turn % 2 === 0) {
+          const name = personality(evolved, now.turn / 2);
+          if (name !== now.variant.name) variant = VARIANTS.idle!.find(candidate => candidate.name === name);
+        }
+        return { ...now, variant: variant ?? pickVariant(now.scene, now.variant.name, asleep), turn: now.turn + 1 };
+      }),
+    [fixed, evolved],
   );
   return [play, next] as const;
 }
@@ -145,7 +153,17 @@ function Desktop() {
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const crew = useCrew(state);
   const [mode, setMode] = useState<DesktopMode>('free');
-  const [panel, setPanel] = useState<'crew' | { target?: CompanionRow; files: File[] }>();
+  const [panel, setPanel] = useState<'Crew' | 'Rewards' | { target?: CompanionRow; files: File[] }>();
+  const [ready, setReady] = useState(!window.companion);
+  const [workshop, setWorkshop] = useState(false);
+  const [menu, setMenu] = useState(false);
+  useEffect(() => {
+    const toggle = (event: Event) => {
+      if (event.target instanceof Element && event.target.matches('.companion-menu')) setMenu((event as ToggleEvent).newState === 'open');
+    };
+    document.addEventListener('beforetoggle', toggle, true);
+    return () => document.removeEventListener('beforetoggle', toggle, true);
+  }, []);
   const [briefing, setBriefing] = useState<string>();
   const [dragging, setDragging] = useState(false);
   const [dropping, setDropping] = useState(false);
@@ -161,7 +179,7 @@ function Desktop() {
   useLayoutEffect(() => {
     if (!panel) return;
     window.companion?.editing(true);
-    if (panel === 'crew') document.querySelector<HTMLElement>('.crew-panel button')?.focus();
+    if (typeof panel === 'string') document.querySelector<HTMLElement>('.crew-panel button')?.focus();
     return () => window.companion?.editing(false);
   }, [panel]);
   useEffect(() => {
@@ -174,6 +192,7 @@ function Desktop() {
     let previous: CompanionState | undefined;
     window.companion?.onState(next => {
       if (previous?.awaySince !== undefined && next.awaySince === undefined) setBriefing(returnBriefing(previous, next, Date.now()));
+      if (!previous) setReady(true);
       previous = next;
       setState(next);
       if (next.mood !== 'idle') setSaid(next);
@@ -255,7 +274,7 @@ function Desktop() {
       data-mode={mode}
       data-companions={state.companions?.length}
       onKeyDown={event => {
-        if (event.key === 'Escape' && panel === 'crew') close();
+        if (event.key === 'Escape' && typeof panel === 'string') close();
       }}
     >
       <div className="bubbles" hidden={covered || quiet}>
@@ -297,10 +316,12 @@ function Desktop() {
         scene={scene}
         drones={!quiet && state.mood === 'running' ? Math.min(companionWorkers(state), MAX_DRONES) : 0}
         fixed={quiet ? STILL : fixed?.variant}
+        onScene={setWorkshop}
         state={state}
         crew={crew}
         dragging={dragging}
       />
+      <RewardReveal crew={crew} available={ready && !fixed && !talking && !covered && !quiet && !dragging && !dropping && !briefing && !menu && !workshop} open={() => setPanel('Rewards')} />
       {!covered && !quiet && briefing && !talking && (
         <button className="bubble on briefing" onClick={() => setBriefing(undefined)} aria-label={`Dismiss briefing: ${briefing}`}>
           <strong>While you were away</strong>
@@ -340,8 +361,8 @@ function Desktop() {
         onClick={event => event.detail === 0 && window.companion?.open()}
       />
       {expanded && state.sessions && <Sessions rows={state.sessions} initialId={expanded.initialId} collapse={() => setExpanded(undefined)} />}
-      {panel === 'crew' ? <CrewPanel crew={crew} close={close} /> : panel && <CompanionPrompt {...panel} close={close} />}
-      <CompanionMenu mode={mode} change={change} prompt={() => prompt()} crew={() => setPanel('crew')} sessionsOpen={!!expanded} />
+      {typeof panel === 'string' ? <CrewPanel crew={crew} close={close} initial={panel} /> : panel && <CompanionPrompt {...panel} close={close} />}
+      <CompanionMenu mode={mode} change={change} prompt={() => prompt()} crew={() => setPanel('Crew')} sessionsOpen={!!expanded} />
     </main>
   );
 }
@@ -656,17 +677,41 @@ function Teammate({ side }: { side: 'L' | 'R' }) {
   );
 }
 
-function Creature({ scene, drones, fixed, state, crew, dragging = false }: { scene: string; drones: number; fixed: Variant | undefined; state?: CompanionState; crew?: Crew; dragging?: boolean }) {
+function Creature({
+  scene,
+  drones,
+  fixed,
+  state,
+  crew,
+  dragging = false,
+  onScene,
+}: {
+  scene: string;
+  drones: number;
+  fixed: Variant | undefined;
+  state?: CompanionState;
+  crew?: Crew;
+  dragging?: boolean;
+  onScene?: (active: boolean) => void;
+}) {
   const svg = useRef<SVGSVGElement>(null);
-  const [play, next] = useVariants(scene, fixed);
+  const evolved = crew?.evolved.includes(crew.favourite) ? crew.favourite : undefined;
+  const [play, next] = useVariants(scene, fixed, evolved);
   usePlayer(svg, play, next);
   const on = (name: string) => (play.scene === name ? 'prop on' : 'prop');
   const team = play.scene === 'multiWorker' || play.scene === 'multiSession' || play.scene === 'multiSessionWorkers';
   const costume = crew?.outfits[crew.favourite]?.costume;
   const asleep = play.variant.name === 'doze' || play.variant.name === 'dream' || play.variant.name === 'meditate';
-  const legendaryIdle = state?.mood === 'idle' && !dragging && !asleep && !!costume && collectionOf(costume) === 'Legendary';
+  const room = !fixed && state?.mood === 'idle' && crew?.rooms[crew.project ?? ''];
+  const animatedIdle = state?.mood === 'idle' && !dragging && !asleep && !!(evolved || (costume && collectionOf(costume) === 'Legendary'));
   return (
     <svg ref={svg} className="stage" viewBox="0 0 260 150" aria-hidden="true" data-scene={play.scene} data-playing={play.variant.name}>
+      {room && (
+        <g className="home-background">
+          <HabitatArt room={room} />
+        </g>
+      )}
+      {!fixed && crew && <ProjectSouvenir crew={crew} />}
       <ellipse data-part="shadow" className="shadow" cx="130" cy="142" rx="30" ry="4.5" />
       <circle data-part="aura" className="aura" cx="130" cy="94" r="46" />
 
@@ -716,7 +761,7 @@ function Creature({ scene, drones, fixed, state, crew, dragging = false }: { sce
           </g>
           <ellipse data-part="mouth" className="mouth hidden" cx="130" cy="100" rx="3.5" ry="2.5" />
           <path data-part="ring" className="ring" d="M84 100a46 11 0 0 0 92 0" />
-          {!fixed && crew && <CrewArt crew={crew} animate={legendaryIdle} />}
+          {!fixed && crew && <CrewArt crew={crew} animate={animatedIdle} />}
         </g>
       </g>
 
@@ -922,8 +967,8 @@ function Creature({ scene, drones, fixed, state, crew, dragging = false }: { sce
       </g>
       {!fixed && crew && state && (
         <>
-          <Workshop state={state} crew={crew} />
-          {!legendaryIdle && <PetLife state={state} crew={crew} dragging={dragging} variant={play.variant.name} turn={play.turn} />}
+          <Workshop state={state} crew={crew} onScene={onScene} />
+          {!animatedIdle && (!room || play.turn > 0 || dragging) && <PetLife state={state} crew={crew} dragging={dragging} variant={play.variant.name} turn={play.turn} />}
         </>
       )}
     </svg>
