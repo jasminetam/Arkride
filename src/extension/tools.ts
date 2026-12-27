@@ -4,6 +4,7 @@ import { checkPage, controllable, parseArgs } from './args.ts';
 import { parseKey } from './keys.ts';
 import { installPage, type PageApi, type Spot } from './page.ts';
 import { ToolQueue } from './queue.ts';
+import { openGroupedTab } from './tabGroups.ts';
 import { localId, publicId } from './tabIds.ts';
 
 const OFF = 'Page control is off for this browser profile.';
@@ -301,7 +302,7 @@ async function aim(tabId: number, args: BrowserToolArgs, signal: AbortSignal): P
     if (spot.x >= width || spot.y >= height) throw new Error(`${spot.label} is outside the ${width}x${height} viewport`);
   }
   signal.throwIfAborted();
-  if (ref && working?.signal === signal && (args.action === 'click' || args.action === 'hover')) {
+  if (ref && working?.signal === signal && (args.action === 'click' || args.action === 'hover' || args.action === 'drag')) {
     working.activity = { tabId: publicId(tabId), label: browserActionLabel(args, spot.label) };
     publishActivity();
     signal.throwIfAborted();
@@ -311,7 +312,7 @@ async function aim(tabId: number, args: BrowserToolArgs, signal: AbortSignal): P
   await page(tabId, 'moveCursor', spot.x, spot.y);
   signal.throwIfAborted();
   // The page may have moved under the cursor on its way.
-  return ref ? page(tabId, 'locate', ref) : spot;
+  return ref ? page(tabId, 'locate', ref, true) : spot;
 }
 
 const mouse = (tabId: number, type: string, { x, y }: Spot, extra: object, signal?: AbortSignal) => send(tabId, 'Input.dispatchMouseEvent', { type, x, y, ...extra }, signal);
@@ -319,14 +320,47 @@ const mouse = (tabId: number, type: string, { x, y }: Spot, extra: object, signa
 async function click(tabId: number, args: BrowserToolArgs, signal: AbortSignal) {
   const spot = await aim(tabId, args, signal);
   await mouse(tabId, 'mouseMoved', spot, {}, signal);
+  const button = args.button ?? 'left';
+  const buttons = { left: 1, right: 2, middle: 4 }[button];
+  for (let clickCount = 1; clickCount <= (args.count ?? 1); clickCount++) {
+    signal.throwIfAborted();
+    await page(tabId, 'pressCursor', spot.x, spot.y);
+    signal.throwIfAborted();
+    try {
+      await mouse(tabId, 'mousePressed', spot, { button, buttons, clickCount }, signal);
+    } finally {
+      await mouse(tabId, 'mouseReleased', spot, { button, buttons: 0, clickCount });
+    }
+  }
+  return spot;
+}
+
+async function drag(tabId: number, args: BrowserToolArgs, signal: AbortSignal) {
+  const start = await aim(tabId, args, signal);
+  const { width, height } = await page(tabId, 'viewport');
+  const x = args.toX!;
+  const y = args.toY!;
+  if (x >= width || y >= height) throw new Error(`${x},${y} is outside the ${width}x${height} viewport`);
+  await mouse(tabId, 'mouseMoved', start, {}, signal);
   signal.throwIfAborted();
-  await page(tabId, 'pressCursor', spot.x, spot.y);
+  await page(tabId, 'pressCursor', start.x, start.y);
+  signal.throwIfAborted();
+  let spot = start;
   try {
-    await mouse(tabId, 'mousePressed', spot, { button: 'left', buttons: 1, clickCount: 1 }, signal);
+    await mouse(tabId, 'mousePressed', start, { button: 'left', buttons: 1, clickCount: 1 }, signal);
+    const steps = Math.min(24, Math.max(2, Math.ceil(Math.hypot(x - start.x, y - start.y) / 20)));
+    for (let i = 1; i <= steps; i++) {
+      signal.throwIfAborted();
+      const next = { x: start.x + ((x - start.x) * i) / steps, y: start.y + ((y - start.y) * i) / steps, label: '' };
+      await page(tabId, 'moveCursor', next.x, next.y, true);
+      signal.throwIfAborted();
+      spot = next;
+      await mouse(tabId, 'mouseMoved', spot, { button: 'left', buttons: 1 }, signal);
+    }
   } finally {
     await mouse(tabId, 'mouseReleased', spot, { button: 'left', buttons: 0, clickCount: 1 });
   }
-  return spot;
+  return `Dragged ${start.label} to ${x},${y}.`;
 }
 
 async function press(tabId: number, input: string, signal: AbortSignal) {
@@ -383,7 +417,7 @@ async function act(args: BrowserToolArgs, signal: AbortSignal): Promise<BrowserT
   const { action } = args;
   if (action === 'list') return text(await list());
   if (action === 'open') {
-    const tab = await chrome.tabs.create({ url: args.url!, active: false });
+    const tab = await openGroupedTab(args.url!, signal);
     targetActivity(signal, tab.id!, tab);
     return loaded(tab.id!, signal);
   }
@@ -392,7 +426,7 @@ async function act(args: BrowserToolArgs, signal: AbortSignal): Promise<BrowserT
   signal.throwIfAborted();
   const tab = await chrome.tabs.get(tabId);
   targetActivity(signal, tabId, tab);
-  if (action === 'navigate' || action === 'back' || action === 'reload' || action === 'show' || action === 'close') {
+  if (action === 'navigate' || action === 'back' || action === 'forward' || action === 'reload' || action === 'show' || action === 'close') {
     if (tab.url?.startsWith('chrome-extension:')) throw new Error('This tab belongs to an extension. Use open, or list and another tabId.');
     if (action === 'close') {
       await chrome.tabs.remove(tabId);
@@ -406,6 +440,7 @@ async function act(args: BrowserToolArgs, signal: AbortSignal): Promise<BrowserT
     }
     if (action === 'navigate') await chrome.tabs.update(tabId, { url: args.url! });
     else if (action === 'back') await chrome.tabs.goBack(tabId);
+    else if (action === 'forward') await chrome.tabs.goForward(tabId);
     else await chrome.tabs.reload(tabId);
     return loaded(tabId, signal);
   }
@@ -442,6 +477,9 @@ async function operate(tabId: number, args: BrowserToolArgs, signal: AbortSignal
     case 'click':
       done = `Clicked ${(await click(tabId, args, signal)).label}.`;
       break;
+    case 'drag':
+      done = await drag(tabId, args, signal);
+      break;
     case 'hover': {
       const spot = await aim(tabId, args, signal);
       await mouse(tabId, 'mouseMoved', spot, {}, signal);
@@ -458,6 +496,8 @@ async function operate(tabId: number, args: BrowserToolArgs, signal: AbortSignal
       break;
     }
     case 'select':
+      await aim(tabId, args, signal);
+      signal.throwIfAborted();
       done = `${args.ref} is now ${JSON.stringify(await page(tabId, 'choose', args.ref!, args.text!))}.`;
       break;
     case 'press':
@@ -466,8 +506,9 @@ async function operate(tabId: number, args: BrowserToolArgs, signal: AbortSignal
       break;
     case 'scroll': {
       const spot = await aim(tabId, args, signal);
-      await mouse(tabId, 'mouseWheel', spot, { deltaX: 0, deltaY: args.deltaY! }, signal);
-      done = `Scrolled by ${args.deltaY} at ${spot.label}.`;
+      const { deltaX = 0, deltaY = 0 } = args;
+      await mouse(tabId, 'mouseWheel', spot, { deltaX, deltaY }, signal);
+      done = `Scrolled by ${deltaX},${deltaY} at ${spot.label}.`;
       break;
     }
   }

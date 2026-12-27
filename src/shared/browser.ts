@@ -33,7 +33,26 @@ export interface BrowserStatus extends BrowserAccess {
 
 export type BrowserActionRequest = 'status' | 'enable' | 'stop' | 'approve' | 'revoke' | 'select' | 'on' | 'off';
 
-export const BROWSER_ACTIONS = ['list', 'read', 'screenshot', 'click', 'hover', 'type', 'select', 'press', 'scroll', 'dialog', 'navigate', 'open', 'back', 'reload', 'show', 'close'] as const;
+export const BROWSER_ACTIONS = [
+  'list',
+  'read',
+  'screenshot',
+  'click',
+  'hover',
+  'drag',
+  'type',
+  'select',
+  'press',
+  'scroll',
+  'dialog',
+  'navigate',
+  'open',
+  'back',
+  'forward',
+  'reload',
+  'show',
+  'close',
+] as const;
 
 export type BrowserAction = (typeof BROWSER_ACTIONS)[number];
 
@@ -43,9 +62,14 @@ export interface BrowserToolArgs {
   ref?: string;
   x?: number;
   y?: number;
+  toX?: number;
+  toY?: number;
+  button?: 'left' | 'right' | 'middle';
+  count?: number;
   text?: string;
   key?: string;
   url?: string;
+  deltaX?: number;
   deltaY?: number;
   accept?: boolean;
 }

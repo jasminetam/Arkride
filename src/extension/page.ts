@@ -9,12 +9,12 @@ export interface PageApi {
   read(): string;
   viewport(): { width: number; height: number };
   /** Scrolls the element into view; throws when a click would not reach it. */
-  locate(ref: string): Promise<Spot>;
+  locate(ref: string, alignCursor?: boolean): Promise<Spot>;
   /** Focuses the field and selects its text, so that typing replaces it. */
   selectText(ref: string): void;
   /** Picks an option of a native dropdown, whose list is not part of the page. Returns what is chosen now. */
   choose(ref: string, option: string): string;
-  moveCursor(x: number, y: number): Promise<void>;
+  moveCursor(x: number, y: number, instant?: boolean): Promise<void>;
   pressCursor(x: number, y: number): void;
   showCursor(shown: boolean): void;
   activity(label: string | null): void;
@@ -226,7 +226,8 @@ export function installPage() {
     return false;
   }
 
-  async function locate(ref: string): Promise<Spot> {
+  async function locate(ref: string, alignCursor = false): Promise<Spot> {
+    const aimed = alignCursor ? position : undefined;
     const element = find(ref);
     const label = `${ref} ${roleOf(element)} ${JSON.stringify(nameOf(element))}`;
     if (!visible(element)) throw new Error(`${label} is hidden`);
@@ -248,6 +249,8 @@ export function installPage() {
       const cover = hit ? `<${tagOf(hit)}${hit.id ? ` id="${short(hit.id, 60)}"` : ''}> ${JSON.stringify(nameOf(hit))}` : 'something outside the page';
       throw new Error(`${label} is covered by ${cover}`);
     }
+    // The target can move during the glide. Never revive a stopped or superseded cursor.
+    if (aimed && aimed === position && (aimed.x !== x || aimed.y !== y)) positionCursor(x, y);
     return { x, y, label };
   }
 
@@ -274,8 +277,8 @@ export function installPage() {
     const option = options.find(entry => short(entry.label) === short(wanted)) ?? options.find(entry => entry.value === wanted);
     if (!option) throw new Error(`${ref} has no option ${JSON.stringify(wanted)}. It has: ${optionsOf(element, 200)}`);
     if (element.matches(':disabled') || option.matches(':disabled')) throw new Error(`${ref} cannot be set to ${JSON.stringify(wanted)}: it is disabled`);
-    element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
-    element.focus();
+    if (position) pressCursor(position.x, position.y);
+    element.focus({ preventScroll: true });
     if (element.multiple || !option.selected) {
       option.selected = !option.selected;
       for (const type of ['input', 'change']) element.dispatchEvent(new Event(type, { bubbles: true }));
@@ -420,7 +423,7 @@ export function installPage() {
 
   // The visible cursor
 
-  let cursor: { host: HTMLElement; arrow: SVGElement; ring: HTMLElement } | undefined;
+  let cursor: { host: HTMLElement; arrow: SVGElement; path: SVGElement; ring: HTMLElement } | undefined;
   let position: { x: number; y: number } | undefined;
   let fade: number | undefined;
   const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -436,10 +439,10 @@ export function installPage() {
       'position: absolute; left: -23px; top: -23px; width: 46px; height: 46px; box-sizing: border-box; border: 3px solid #a78bfa; border-radius: 50%; background: #a78bfa55; box-shadow: 0 0 0 2px white, 0 1px 7px #23174499; opacity: 0;';
     const svg = 'http://www.w3.org/2000/svg';
     const arrow = document.createElementNS(svg, 'svg');
-    arrow.setAttribute('viewBox', '3 2 24 24');
+    arrow.setAttribute('viewBox', '0 0 24 24');
     arrow.style.cssText = 'position: absolute; left: 0; top: 0; width: 32px; height: 32px; transform-origin: 0 0; overflow: visible; filter: drop-shadow(0 1px 2px #140b36cc);';
     const path = document.createElementNS(svg, 'path');
-    path.setAttribute('d', 'M3 2l0 17 4.6-4.3 3 6.8 3.2-1.4-3-6.6 6.2-.3z');
+    path.setAttribute('d', 'M0 0l0 17 4.6-4.3 3 6.8 3.2-1.4-3-6.6 6.2-.3z');
     path.setAttribute('fill', '#a78bfa');
     path.setAttribute('stroke', 'white');
     path.setAttribute('stroke-width', '1.6');
@@ -447,11 +450,13 @@ export function installPage() {
     arrow.append(path);
     host.append(ring, arrow);
     surface.append(host);
-    return { host, arrow, ring };
+    return { host, arrow, path, ring };
   }
 
   function removeCursor() {
     clearTimeout(fade);
+    window.removeEventListener('pagehide', removeCursor);
+    position = undefined;
     cursor?.host.remove();
     cursor = undefined;
     releaseLayer();
@@ -468,24 +473,29 @@ export function installPage() {
 
   function positionCursor(x: number, y: number) {
     const surface = mountLayer();
-    cursor ??= drawCursor(surface);
+    if (!cursor) {
+      cursor = drawCursor(surface);
+      window.addEventListener('pagehide', removeCursor);
+    }
     if (shown) avoidActivity(x, y);
     position = { x, y };
-    const { host, arrow, ring } = cursor;
+    const { host, arrow, path, ring } = cursor;
     for (const element of [host, arrow, ring]) {
       for (const animation of element.getAnimations()) animation.cancel();
     }
+    // Flip around the tip at viewport edges without moving the click or its ring.
+    path.setAttribute('transform', `scale(${x + 24 > innerWidth ? -1 : 1} ${y + 32 > innerHeight ? -1 : 1})`);
     arrow.style.transform = place(position);
     ring.style.transform = arrow.style.transform;
     fadeLater();
     return cursor;
   }
 
-  async function moveCursor(x: number, y: number) {
+  async function moveCursor(x: number, y: number, instant = false) {
     const from = position ?? { x: innerWidth / 2, y: innerHeight / 2 };
     const { arrow } = positionCursor(x, y);
     // The timer covers a background tab, where animations stand still.
-    if (!still()) await Promise.race([arrow.animate({ transform: [place(from), arrow.style.transform] }, { duration: 350, easing: 'cubic-bezier(.3, 0, .2, 1)' }).finished, sleep(500)]);
+    if (!instant && !still()) await Promise.race([arrow.animate({ transform: [place(from), arrow.style.transform] }, { duration: 350, easing: 'cubic-bezier(.3, 0, .2, 1)' }).finished, sleep(500)]);
   }
 
   function pressCursor(x: number, y: number) {

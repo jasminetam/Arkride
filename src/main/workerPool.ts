@@ -9,7 +9,7 @@ import { RELAY_PREFIX, TEST_COST, TOOL_USE } from './prompt.ts';
  * orchestrator's model. A follow-up to an existing worker is no spawn, so it costs nothing.
  * With each message of the user it tells the orchestrator which workers are idle, from the `roster` file Arkride keeps.
  */
-const extension = (pool: string[], roster: string) => String.raw`import { readFileSync } from 'node:fs';
+const extension = (pool: string[], roster: string | null, browser: boolean) => String.raw`import { readFileSync } from 'node:fs';
 
 const POOL = ${JSON.stringify(pool)};
 const ROSTER = ${JSON.stringify(roster)};
@@ -17,14 +17,40 @@ const model = selector => selector?.replace(/:(off|minimal|low|medium|high|xhigh
 const models = new Set(POOL.map(model));
 
 function omittedTools(agent) {
-  if (agent.kind === 'main') return ['edit', 'ast_edit', 'eval'];
-  if (agent.kind !== 'sub') return;
+  if (agent.kind === 'main' && ROSTER !== null) return ['edit', 'ast_edit', 'eval'];
+  if (agent.kind !== 'sub') return [];
   switch (agent.name?.toLowerCase()) {
-    case 'sonic': return ['eval', 'web_search'];
+    case 'sonic': return ['eval'];
     case 'reviewer': return ['edit', 'ast_edit', 'write', 'eval'];
     case 'scout':
     case 'security-reviewer': return ['edit', 'ast_edit', 'write', 'eval', 'bash'];
+    default: return [];
   }
+}
+
+function webTool(name, agent) {
+  if (name === 'browser_tab') return !${browser} || agent.kind !== 'main';
+  return /(?:^|[_-])(?:browser|playwright|puppeteer|selenium|chrome|cdp|web[_-]?(?:search|fetch|browse)|fetch[_-]?url)(?:[_-]|$)/i.test(name)
+    || /^(?:mcp[_-]+.*[_-]+)?fetch$/i.test(name);
+}
+
+// omp accepts host:port/ as a URL; without the slash file.ts:123 is a line selector.
+const webPath = /(?:^|[;\s])!?(?:https?:\/\/|(?:[\w.-]+|\[[\da-f:]+\]):\d+\/)/i;
+
+// Catch direct clients, not arbitrary programs: a tool hook isn't a network sandbox.
+const client = /(?:^|[;&|('"\\/]|(?:sudo|command|env)\s+)\s*(?:curl|wget|httpie|invoke-webrequest|invoke-restmethod|iwr|irm)(?:\.exe)?(?=\s|['";&|)]|$)/im;
+const automation = /\b(?:npx\s+|import\s+|from\s+|require\(['"]|import\(['"])(?:@?playwright|puppeteer|selenium)\b/i;
+const request = /\b(?:fetch|(?:requests|httpx|axios|https?|urllib\.request)\.(?:get|post|request|urlopen)|urlopen|browser\.open|tool\.web_search)\s*\(/i;
+const openUrl = /\b(?:open|start|xdg-open|chrome|chromium|msedge|firefox|cat|read|tool\.(?:grep|glob))\b[^\n;|]*(?:https?:\/\/|[\w.-]+:\d+\/)/i;
+
+function webAccess(name, input, agent) {
+  if (webTool(name, agent)) return true;
+  if (['read', 'grep', 'glob'].includes(name)) return webPath.test(input.path);
+  const code = name === 'bash' ? input.command : name === 'eval' ? input.code : '';
+  if (!code) return false;
+  if (client.test(code) || automation.test(code) || request.test(code) || openUrl.test(code)) return true;
+  for (const [tool] of code.matchAll(/\bmcp[_-]+[\w-]+/gi)) if (webTool(tool, agent)) return true;
+  return false;
 }
 
 // Lookups and mechanical edits need neither the skill list nor the URL reference (still at help://read/urls), which every request repeats.
@@ -60,12 +86,12 @@ export default function (pi) {
   pi.on('session_start', async (_event, ctx) => {
     // Keep omp's narrower permissions, host tools and custom agents intact.
     const omit = omittedTools(ctx.agent);
-    if (!omit) return;
     const active = pi.getActiveTools();
-    const keep = active.filter(name => !omit.includes(name));
+    const keep = active.filter(name => !omit.includes(name) && !webTool(name, ctx.agent));
     if (keep.length !== active.length) await pi.setActiveTools(keep);
   });
   pi.on('before_agent_start', ({ systemPrompt, prompt, reason }, ctx) => {
+    if (ROSTER === null) return;
     if (ctx.agent.kind === 'main') {
       if (reason === 'revive' || prompt.startsWith(${JSON.stringify(RELAY_PREFIX)}) || prompt.startsWith('/')) return;
       return idleWorkers();
@@ -88,7 +114,10 @@ export default function (pi) {
     if (!text.startsWith(${JSON.stringify(RELAY_PREFIX)}) && !text.startsWith('/')) spawned = 0;
   });
   pi.on('tool_call', ({ toolName, input }, ctx) => {
-    if (ctx.agent.kind !== 'main') return;
+    if (webAccess(toolName, input, ctx.agent)) {
+      return { block: true, reason: 'Only the main agent may access webpages, through Arkride browser_tab. If unavailable, stop and report it.' };
+    }
+    if (ROSTER === null || ctx.agent.kind !== 'main') return;
     if (toolName === 'task' && input.tasks?.length > 1 && input.wake === undefined) {
       return { input: { ...input, wake: 'all' } };
     }
@@ -111,8 +140,8 @@ export default function (pi) {
 }
 `;
 
-/** Writes the extension for `pool`, a list of `provider/id[:level]` selectors, and returns omp's arguments for it. */
-export function workerPoolArgs(file: string, pool: string[], roster: string) {
-  writeFileSync(file, extension(pool, roster));
+/** Solo sessions (null roster) keep the web policy without the orchestrator's tool restrictions. */
+export function workerPoolArgs(file: string, pool: string[], roster: string | null, browser = true) {
+  writeFileSync(file, extension(pool, roster, browser));
   return ['-e', file];
 }

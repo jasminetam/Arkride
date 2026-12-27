@@ -64,14 +64,21 @@ declare namespace chrome {
     function getCurrent(): Promise<Tab | undefined>;
     function query(query: { active?: boolean; lastFocusedWindow?: boolean; windowType?: 'normal' }): Promise<Tab[]>;
     function create(options: { url: string; active: boolean }): Promise<Tab>;
+    function group(options: { tabIds: number } & ({ groupId: number } | { createProperties: { windowId: number } })): Promise<number>;
     function update(tabId: number, options: { url?: string; active?: boolean }): Promise<Tab | undefined>;
     function goBack(tabId: number): Promise<void>;
+    function goForward(tabId: number): Promise<void>;
     function reload(tabId: number): Promise<void>;
     function remove(tabId: number): Promise<void>;
     const onActivated: Event<() => void>;
     const onCreated: Event<() => void>;
     const onRemoved: Event<(tabId: number) => void>;
     const onUpdated: Event<() => void>;
+  }
+
+  export namespace tabGroups {
+    function query(options: { windowId: number }): Promise<{ id: number; title?: string }[]>;
+    function update(groupId: number, options: { title: string }): Promise<unknown>;
   }
 
   export namespace windows {

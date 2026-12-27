@@ -170,11 +170,17 @@ Turn on **Page control** only when the orchestrator needs to read or operate pag
 
 In either composer, use **+** to pin multiple tabs from different windows. The tab button follows the active tab (off by default on desktop). Remove a chip to detach it. Each message includes the attached tabs' IDs, titles and addresses. A closed tab is not redirected to another page. Workers cannot use browser tabs.
 
+The orchestrator uses only the extension’s `browser_tab` tool for web pages, including searches on a search engine’s site. Workers send web questions back to the orchestrator. If the profile disconnects or **Page control** is off, web work stops. Reconnect the profile and enable **Page control** to continue. Server sessions have no extension: use Arkride desktop or paste the relevant text. There’s no fallback to direct downloads, command-line searches or another browser. This is an agent policy, not a network firewall.
+
+Tabs Arkride opens load in the background and are grouped automatically. Switch to one to watch the on-page cursor show where Arkride points. It doesn’t move your mouse pointer.
+
 While Arkride works on a page, a colored border and a bar show the current action. **Open Arkride** opens the side panel or, if the browser won’t open it, a full tab. **Stop** cancels pending browser actions and turns off **Page control** for every tab in this profile until you turn it back on. It doesn’t undo actions, stop the session or revoke workspace access.
 
-The bar can disappear during navigation and can’t appear on pages that block extensions. You can turn off **Page control** from the panel or desktop Settings instead.
+The bar and cursor can disappear during navigation and can’t appear on pages that block extensions. You can turn off **Page control** from the panel or desktop Settings instead.
 
-The agent can read pages, click, type, press keys, scroll, pick from dropdowns, answer a page's dialogs and take screenshots, and it can open, show, reload, go back in and close tabs. It cannot upload files or run scripts in a page, and it reaches the content of an embedded frame only by position, from a screenshot.
+The agent can read pages, take screenshots, type, press keys, pick from dropdowns and answer page dialogs. It can hover, click once, twice or three times with the left, right or middle button, drag from an element or point to another point, and scroll horizontally, vertically or both at once. It can open, show, reload and close tabs and go back or forward in their history.
+
+It cannot upload files or run scripts in a page, and it reaches the content of an embedded frame only by position, from a screenshot.
 
 Profiles reconnect after browser or desktop restarts. Reload an older unpacked extension once from the extensions page to grant the new **Native Messaging** and **alarms** permissions. A browser restart invalidates old tab IDs. Reattach those tabs before using them. Interrupted actions are not replayed.
 

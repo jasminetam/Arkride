@@ -12,6 +12,7 @@ const labels: Record<BrowserAction, [string, string]> = {
   screenshot: ['Taking a screenshot', 'Took a screenshot'],
   click: ['Clicking', 'Clicked'],
   hover: ['Hovering', 'Hovered'],
+  drag: ['Dragging', 'Dragged'],
   type: ['Typing', 'Typed'],
   select: ['Selecting an option', 'Selected an option'],
   press: ['Pressing a key', 'Pressed a key'],
@@ -20,6 +21,7 @@ const labels: Record<BrowserAction, [string, string]> = {
   navigate: ['Navigating', 'Navigated'],
   open: ['Opening a tab', 'Opened a tab'],
   back: ['Going back', 'Went back'],
+  forward: ['Going forward', 'Went forward'],
   reload: ['Reloading the page', 'Reloaded the page'],
   show: ['Showing a tab', 'Showed a tab'],
   close: ['Closing a tab', 'Closed a tab'],
@@ -44,7 +46,7 @@ function targetName(target: string) {
 /** Never interpolate tool arguments: even keys, options and addresses can contain secrets. */
 export function browserActionLabel({ action }: BrowserToolArgs, target?: string, done = false): string {
   const label = labels[action][done ? 1 : 0];
-  if (!target || (action !== 'click' && action !== 'hover')) return label;
+  if (!target || (action !== 'click' && action !== 'hover' && action !== 'drag')) return label;
   const name = targetName(target);
   return name ? `${label}${action === 'hover' ? ' over' : ''} “${name}”` : label;
 }

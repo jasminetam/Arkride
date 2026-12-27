@@ -714,7 +714,7 @@ export class Session {
     const args = ['--config', this.#overlayFile, '--append-system-prompt', promptFile, '--approval-mode', approval];
     this.#rosterFile = this.#workersOff ? '' : join(folder, `${id}.workers.json`);
     this.#writeRoster();
-    if (!this.#workersOff) args.push(...workerPoolArgs(join(folder, `${id}.pool.ts`), this.#pool, this.#rosterFile));
+    args.push(...workerPoolArgs(join(folder, `${id}.pool.ts`), this.#pool, this.#rosterFile || null, !!this.#host.browserTool));
     args.push(...accessArgs(join(folder, `${id}.accounts.ts`), this.#allowed));
     args.push(...workerCheckArgs(join(folder, `${id}.check.ts`), this.#host.settings.workerTokenCheck));
     this.#requestFile = join(folder, `${id}.switch.json`);
@@ -800,9 +800,14 @@ export class Session {
     const providers = [...this.#providers, ...[planner, ...workers].flatMap(({ model }) => (model ? [model.slice(0, model.indexOf('/'))] : []))];
     const retry = retryOverlay((this.#host.settings.fallbackModels ?? []).map(selector), providers, this.#allowed, this.#ownChains);
     const async = workersOff ? undefined : { widgets: false };
+    // Keep eval for local work, but only the Arkride host tool may drive a browser.
+    const browser = { enabled: false };
     // Calls in a session are rarely more than five minutes apart, and a one-hour cache write costs 1.6 times a five-minute one.
     // Workers inherit this.
-    writeFileSync(this.#overlayFile, JSON.stringify({ task, async, modelRoles, providers: { cacheRetention: 'short' }, compaction, tools: { intentTracing: true }, auth, advisor, ask, retry }));
+    writeFileSync(
+      this.#overlayFile,
+      JSON.stringify({ task, async, modelRoles, providers: { cacheRetention: 'short' }, compaction, tools: { intentTracing: true }, browser, auth, advisor, ask, retry }),
+    );
   }
 
   /** `keepAdvisor` after the user turned it on or off: the next omp starts the same way. */
