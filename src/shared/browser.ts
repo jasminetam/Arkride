@@ -60,6 +60,17 @@ export const BROWSER_ACTIONS = [
   'devices',
   'vitals',
   'webmcpList',
+  'webmcpInvoke',
+  'webmcpEvents',
+  'reactEnable',
+  'reactTree',
+  'reactInspect',
+  'reactRenders',
+  'reactSuspense',
+  'recordStart',
+  'recordRestart',
+  'recording',
+  'recordStop',
   'pdf',
   'profileStart',
   'profileStop',
@@ -101,6 +112,9 @@ export interface BrowserToolArgs {
   frame?: string;
   field?: (typeof INSPECT_FIELDS)[number];
   name?: string;
+  arguments?: Record<string, unknown>;
+  confirm?: true;
+  nodeId?: number;
   state?: (typeof WAIT_STATES)[number];
   timeout?: number;
   fullPage?: boolean;

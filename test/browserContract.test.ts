@@ -39,6 +39,21 @@ test('download waits are bounded and exports cannot take a caller-supplied desti
   }
 });
 
+test('WebMCP calls require an explicit confirmation, named tool and argument object', () => {
+  const call = { action: 'webmcpInvoke', name: 'lookup', arguments: { query: 'Ada' }, confirm: true };
+  assert.deepEqual(parseArgs(call), call);
+  for (const confirm of [undefined, false, 'true', 1]) assert.throws(() => parseArgs({ ...call, confirm }), /confirm/);
+  for (const value of [undefined, null, [], 'query']) assert.throws(() => parseArgs({ ...call, arguments: value }), /arguments/);
+  assert.throws(() => parseArgs({ ...call, name: ' ' }), /name/);
+  for (const action of ['webmcpList', 'webmcpEvents', 'recordStart', 'recordRestart', 'recording', 'recordStop']) assert.deepEqual(parseArgs({ ...call, action }), { action });
+});
+
+test('React inspection requires a positive node ID, never a DOM ref', () => {
+  const args = { action: 'reactInspect', nodeId: 1 };
+  assert.deepEqual(parseArgs({ ...args, ref: 'e2' }), args);
+  for (const nodeId of [undefined, '1', 0, -1, 1.5, Infinity]) assert.throws(() => parseArgs({ ...args, nodeId }), /nodeId/);
+});
+
 test('inspection only passes an attribute name for attr', () => {
   assert.deepEqual(parseArgs({ action: 'inspect', name: 'ignored' }), { action: 'inspect', field: 'text' });
   const attr = { action: 'inspect', selector: 'a', field: 'attr', name: 'href' };

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { diagnostics, forgetDiagnostics, recordDiagnostic } from '../src/extension/browserDiagnostics.ts';
 import { HeldInput } from '../src/extension/heldInput.ts';
-import { pageMetrics, pageVitals, screenshotClip, webmcpList } from '../src/extension/pageMeasurements.ts';
+import { pageMetrics, pageVitals, screenshotClip } from '../src/extension/pageMeasurements.ts';
 import { run, setControl, stop } from '../src/extension/tools.ts';
 
 test('diagnostics opt in by tab and category, discard replay and never expose payloads', async t => {
@@ -100,19 +100,6 @@ test('vitals report the worst shift window without recent user input', t => {
     globalThis.PerformanceObserver = original;
   });
   assert.equal(pageVitals().cls, 0.5);
-});
-
-test('WebMCP discovery lists only distinct tool names, including declarative forms', async t => {
-  const modelContextTesting = { listTools: () => [{ name: 'lookup', description: 'private' }] };
-  Object.assign(navigator, { modelContextTesting });
-  Object.assign(globalThis, { document: { querySelectorAll: () => [{ getAttribute: () => 'lookup' }, { getAttribute: () => 'search' }] } });
-  t.after(() => {
-    Reflect.deleteProperty(navigator, 'modelContextTesting');
-    Reflect.deleteProperty(globalThis, 'document');
-  });
-  assert.deepEqual(await webmcpList(), { discovery: 'registered and declarative', tools: ['lookup', 'search'] });
-  Reflect.deleteProperty(navigator, 'modelContextTesting');
-  assert.deepEqual(await webmcpList(), { discovery: 'declarative forms only', tools: ['lookup', 'search'] });
 });
 
 test('stop releases keys and mouse buttons at the last position before detaching', async t => {

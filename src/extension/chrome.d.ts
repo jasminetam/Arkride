@@ -73,7 +73,7 @@ declare namespace chrome {
     const onActivated: Event<() => void>;
     const onCreated: Event<() => void>;
     const onRemoved: Event<(tabId: number) => void>;
-    const onUpdated: Event<() => void>;
+    const onUpdated: Event<(tabId: number, change: { status?: string }) => void>;
   }
 
   export namespace tabGroups {
@@ -90,6 +90,7 @@ declare namespace chrome {
     function executeScript<Args extends unknown[], Result>(injection: {
       target: { tabId: number; allFrames?: boolean; documentIds?: string[] };
       injectImmediately?: boolean;
+      world?: 'MAIN' | 'ISOLATED';
       func: (...args: Args) => Result;
       args?: Args;
     }): Promise<{ frameId: number; documentId: string; result?: Awaited<Result> | null }[]>;

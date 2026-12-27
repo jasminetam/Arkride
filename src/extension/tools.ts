@@ -6,11 +6,13 @@ import { crossFrameAction } from './crossFrame.ts';
 import { domAction } from './domActions.ts';
 import { HeldInput } from './heldInput.ts';
 import { installPage, type PageApi, type Spot } from './page.ts';
-import { pageMetrics, pageVitals, screenshotClip, webmcpList } from './pageMeasurements.ts';
+import { pageMetrics, pageVitals, screenshotClip } from './pageMeasurements.ts';
 import { ToolQueue } from './queue.ts';
+import { forgetReact, reactAction } from './reactDiagnostics.ts';
 import { TabCapture } from './tabCapture.ts';
 import { openGroupedTab } from './tabGroups.ts';
 import { localId, publicId } from './tabIds.ts';
+import { forgetWebmcp, webmcpAction, webmcpEvent } from './webmcp.ts';
 
 const OFF = 'Page control is off for this browser profile.';
 const IDLE = 30_000;
@@ -142,6 +144,7 @@ export async function init() {
     if (tabId === undefined) return;
     if (method === 'Page.javascriptDialogClosed') dialogs.delete(tabId);
     recordDiagnostic(tabId, method, params);
+    webmcpEvent(tabId, method, params);
     if (params) captures.get(tabId)?.event(method, params);
     if (method !== 'Page.javascriptDialogOpening') return;
     const { type, message } = params as { type: string; message: string };
@@ -204,6 +207,8 @@ function releaseInput(tabId: number) {
 function forgetAttachment(tabId: number) {
   inputs.delete(tabId);
   forgetDiagnostics(tabId);
+  forgetReact(tabId);
+  forgetWebmcp(tabId);
   captures.get(tabId)?.detach(tabId);
   captures.delete(tabId);
 }
@@ -217,9 +222,9 @@ function detach(tabId: number) {
   void chrome.debugger.detach({ tabId }).catch(() => {}); // Already gone with its tab.
 }
 
-/** A dialog can only be answered through the attachment that saw it open. */
+/** Dialogs and active recordings depend on the attachment that started them. */
 function detachIdle(tabId: number) {
-  if (dialogs.has(tabId)) attached.set(tabId, self.setTimeout(detachIdle, IDLE, tabId));
+  if (dialogs.has(tabId) || captures.get(tabId)?.recordingActive) attached.set(tabId, self.setTimeout(detachIdle, IDLE, tabId));
   else detach(tabId);
 }
 
@@ -496,7 +501,6 @@ async function act(args: BrowserToolArgs, signal: AbortSignal): Promise<BrowserT
     if (action === 'read') return text(args.frame ? await page(tabId, 'read', args.frame) : await page(tabId, 'read'));
     if (action === 'metrics') return text(JSON.stringify(await measure(tabId, pageMetrics)));
     if (action === 'vitals') return text(JSON.stringify(await measure(tabId, pageVitals)));
-    if (action === 'webmcpList') return text(JSON.stringify(await measure(tabId, webmcpList)));
     if (['inspect', 'wait', 'focus', 'check', 'uncheck', 'highlight', 'scrollIntoView', 'pushState', 'fill'].includes(action)) {
       return text(await domAction(tabId, args, signal));
     }
@@ -528,7 +532,15 @@ async function operate(tabId: number, args: BrowserToolArgs, signal: AbortSignal
     signal.throwIfAborted();
   }
   if (action === 'screenshot') return screenshot(tabId, args, signal);
-  if (['pdf', 'profileStart', 'profileStop', 'traceStart', 'traceStop', 'harStart', 'harStop', 'downloads', 'waitForDownload'].includes(action)) {
+  if (action.startsWith('webmcp')) {
+    return text(await webmcpAction(tabId, args, signal, (method, params = {}) => send(tabId, method, params, method === 'WebMCP.cancelInvocation' ? undefined : signal)));
+  }
+  if (action.startsWith('react')) {
+    return text(await reactAction(tabId, args, signal, (method, params = {}) => send(tabId, method, params, signal)));
+  }
+  if (
+    ['pdf', 'profileStart', 'profileStop', 'traceStart', 'traceStop', 'harStart', 'harStop', 'downloads', 'waitForDownload', 'recordStart', 'recordRestart', 'recording', 'recordStop'].includes(action)
+  ) {
     const capture = captures.get(tabId)!;
     return text(await capture.run(tabId, args, signal, (method, params = {}) => send(tabId, method, params, signal)));
   }

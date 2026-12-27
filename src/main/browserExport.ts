@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { BrowserToolContent } from '../shared/browser.ts';
+import { validWebm } from '../shared/browserWebm.ts';
 
 const maxBytes = 32 * 1024 * 1024;
 const exportsByAction: Record<string, { kind: string; filename: string }> = {
@@ -9,6 +10,7 @@ const exportsByAction: Record<string, { kind: string; filename: string }> = {
   profileStop: { kind: 'cpuprofile', filename: 'profile.cpuprofile' },
   traceStop: { kind: 'trace', filename: 'performance.trace.json' },
   harStop: { kind: 'har', filename: 'network.har' },
+  recordStop: { kind: 'webm', filename: 'recording.webm' },
 };
 
 function decode(data: string, kind: string) {
@@ -19,6 +21,8 @@ function decode(data: string, kind: string) {
   if (data.endsWith('=') && bytes.subarray(-(bytes.length % 3)).toString('base64') !== data.slice(-4)) throw new Error('Invalid browser export padding');
   if (kind === 'pdf') {
     if (!bytes.subarray(0, 5).equals(Buffer.from('%PDF-'))) throw new Error('Invalid browser PDF');
+  } else if (kind === 'webm') {
+    if (!validWebm(bytes)) throw new Error('Invalid browser WebM');
   } else {
     try {
       JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));

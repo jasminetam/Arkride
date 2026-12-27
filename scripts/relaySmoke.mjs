@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { WebSocket } from 'ws';
+import { relayReact } from './relayReact.mjs';
 
 const extension = resolve('dist/extension');
 const worker = 'chrome-extension://pofolhlbhhegndbgbpmfeebplbhcepcj/background.js';
@@ -24,7 +25,46 @@ iframe {position:absolute;left:90px;top:260px;height:80px}
 <iframe name=details srcdoc="<p>Inside details</p>"></iframe>
 <iframe name=remote style="left:410px" src="${frameOrigin}/remote"></iframe>
 <input type=range min=0 max=100 value=0 aria-label=Position oninput="document.querySelector('output').value='Position: '+value">
-<output>Position: 0</output>`;
+<output>Position: 0</output>
+<form hidden toolname="fixture_form" tooldescription="Local fixture form"><input name="query"></form>
+<script>
+(document.modelContext ?? navigator.modelContext)?.registerTool({
+  name: 'lookup',
+  description: 'Look up a local fixture value',
+  inputSchema: {type:'object', properties:{query:{type:'string'}}, required:['query']},
+  execute: ({query}) => ({content:[{type:'text', text:'found:'+query}]})
+});
+</script>`;
+
+async function verifyVideo(run, tabId, bytes) {
+  assert.equal(bytes.toString('hex', 0, 4), '1a45dfa3');
+  const playback = await serve(`<!doctype html><output></output>
+    <video muted preload="auto"></video>
+    <script>
+    const video = document.querySelector('video');
+    const output = document.querySelector('output');
+    video.onloadeddata = () => {
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.drawImage(video, 0, 0, 300, 150);
+      const pixels = ctx.getImageData(0, 0, 300, 150).data;
+      const content = pixels.some((v, i) => i % 4 === 0 && v < 160) && pixels.some((v, i) => i % 4 === 0 && v > 220);
+      output.value = 'Video: ' + video.videoWidth + 'x' + video.videoHeight + (content ? ' decoded' : ' blank');
+    };
+    video.onerror = () => { output.value = 'Video: ' + video.error.message; };
+    video.src = 'data:video/webm;base64,${bytes.toString('base64')}';
+    </script>`);
+  try {
+    // Chromium can defer media loading in a background tab.
+    await run('show', { tabId });
+    await run('navigate', { tabId, url: playback.origin });
+    await run('wait', { tabId, text: 'Video:' });
+    const result = await run('inspect', { tabId, selector: 'output' });
+    assert.match(result, /^Video: [1-9]\d*x[1-9]\d* decoded$/);
+    console.log(result);
+  } finally {
+    playback.server.close();
+  }
+}
 
 // DevTools only bootstraps Arkride's own service worker. Never attach to a page target.
 async function connect(browser, signal) {
@@ -204,6 +244,31 @@ async function exercise({ attach }, origin, output) {
     const har = JSON.parse(await exportBytes('harStop', 'har'));
     assert(har.log.entries.some(item => item.request.url === `${origin}/` && item.response.status === 200));
     assert(har.log.entries.every(({ request }) => request.url === 'about:blank' || request.url === `${new URL(request.url).origin}/`));
+    await run('recordStart', { tabId });
+    const status = JSON.parse(await run('recording', { tabId }));
+    assert(status.recording && status.frames >= 1);
+    await run('recordRestart', { tabId });
+    await run('click', agree);
+    const video = await exportBytes('recordStop', 'webm');
+    await writeFile(join(output, 'recording.webm'), video);
+    await verifyVideo(run, opened[1], video);
+    await run('show', { tabId });
+
+    const discovery = JSON.parse(await run('webmcpList', { tabId }));
+    assert.equal(typeof discovery.supported, 'boolean');
+    if (discovery.supported) {
+      assert(discovery.tools.some(tool => tool.name === 'lookup'));
+      const invocation = JSON.parse(await run('webmcpInvoke', { tabId, name: 'lookup', arguments: { query: 'relay' }, confirm: true }));
+      assert.match(JSON.stringify(invocation.result), /found:relay/);
+      const events = JSON.parse(await run('webmcpEvents', { tabId }));
+      assert(events.events.some(event => event.method === 'WebMCP.toolInvoked'));
+      assert(events.events.some(event => event.method === 'WebMCP.toolResponded'));
+      console.log('WebMCP invocation verified');
+    } else {
+      assert(discovery.tools.some(tool => tool.name === 'fixture_form'));
+      console.log('WebMCP invocation unavailable; declarative discovery verified');
+    }
+    await relayReact(run, tabId);
   } finally {
     for (const tabId of opened) console.log(await run('close', { tabId }));
     await evaluate('tools.setControl(false)');
@@ -229,6 +294,7 @@ const browser = spawn(
     '--no-first-run',
     '--no-default-browser-check',
     '--disable-background-networking',
+    '--enable-experimental-web-platform-features',
     '--force-device-scale-factor=1',
     `--user-data-dir=${profile}`,
     `--disable-extensions-except=${extension}`,

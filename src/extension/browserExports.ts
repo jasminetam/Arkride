@@ -12,7 +12,10 @@ export function pdfExport(data: string) {
 export function jsonExport(kind: 'trace' | 'cpuprofile' | 'har', value: object) {
   const json = JSON.stringify(value);
   if (json.length > MAX_BYTES) throw new Error(TOO_LARGE);
-  const bytes = new TextEncoder().encode(json);
+  return binaryExport(kind, new TextEncoder().encode(json));
+}
+
+export function binaryExport(kind: 'trace' | 'cpuprofile' | 'har' | 'webm', bytes: Uint8Array) {
   if (bytes.length > MAX_BYTES) throw new Error(TOO_LARGE);
   // Keep each input chunk divisible by three so only the last one gets padding.
   const chunk = 3 * 8192;

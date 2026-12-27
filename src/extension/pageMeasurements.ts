@@ -76,21 +76,3 @@ export function pageVitals() {
     cls,
   };
 }
-
-/** Only discover tool names; never execute page-provided tools or return their schemas. */
-export async function webmcpList() {
-  const { modelContextTesting } = navigator as Navigator & { modelContextTesting?: { listTools(): { name: string }[] | Promise<{ name: string }[]> } };
-  const names = new Set<string>();
-  if (modelContextTesting?.listTools) {
-    for (const tool of await modelContextTesting.listTools()) {
-      names.add(tool.name.slice(0, 128));
-      if (names.size >= 100) break;
-    }
-  }
-  for (const form of document.querySelectorAll('form[toolname]')) {
-    if (names.size >= 100) break;
-    const name = form.getAttribute('toolname')?.trim();
-    if (name) names.add(name.slice(0, 128));
-  }
-  return { discovery: modelContextTesting?.listTools ? 'registered and declarative' : 'declarative forms only', tools: [...names] };
-}

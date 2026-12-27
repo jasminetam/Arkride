@@ -3,15 +3,21 @@ import { Har, jsonExport, pdfExport, profileExport } from './browserExports.ts';
 import { pageProfile } from './pageProfile.ts';
 import { pageTrace } from './pageTrace.ts';
 import { TabDownloads } from './tabDownloads.ts';
+import { frameOptions, TabRecording } from './tabRecording.ts';
 
 type Send = (method: string, params?: object) => Promise<unknown>;
 
 /** Lifetime is one debugger attachment. Chrome itself stops profiling when the target detaches. */
 export class TabCapture {
   #downloads = new TabDownloads();
+  #recording?: TabRecording;
   #har?: Har;
   #profile?: 'cdp' | { id: string };
   #trace?: string;
+
+  get recordingActive() {
+    return this.#recording?.active ?? false;
+  }
 
   event(method: string, params: object) {
     if (method === 'Page.downloadWillBegin') {
@@ -24,6 +30,8 @@ export class TabCapture {
 
   detach(tabId: number) {
     this.#downloads.detach();
+    this.#recording?.discard();
+    this.#recording = undefined;
     this.#har = undefined;
     if (this.#profile && this.#profile !== 'cdp') {
       void chrome.scripting.executeScript({ target: { tabId }, func: pageProfile, args: [this.#profile.id, 'discard'] }).catch(() => {}); // Already gone on navigation or close.
@@ -38,6 +46,29 @@ export class TabCapture {
   async run(tabId: number, args: BrowserToolArgs, signal: AbortSignal, send: Send) {
     signal.throwIfAborted();
     switch (args.action) {
+      case 'recording':
+        return JSON.stringify(this.#recording?.status() ?? { recording: false, frames: 0, durationMs: 0, bytes: 0 });
+      case 'recordStart':
+      case 'recordRestart': {
+        if (this.#recording && args.action === 'recordStart') throw new Error('A recording already exists. Use recordStop to save it or recordRestart to discard it.');
+        this.#recording?.discard();
+        const recording = new TabRecording();
+        this.#recording = recording;
+        try {
+          await recording.start(tabId, send('Page.captureScreenshot', frameOptions), signal);
+          return 'Recording this tab without audio. Use recordStop to save it before debugger detach (60 seconds or 31 MiB of frames).';
+        } catch (error) {
+          recording.discard();
+          if (this.#recording === recording) this.#recording = undefined;
+          throw error;
+        }
+      }
+      case 'recordStop': {
+        if (!this.#recording) throw new Error('Start a recording on this tab first.');
+        const recording = this.#recording;
+        this.#recording = undefined;
+        return recording.finish();
+      }
       case 'downloads':
         return this.#downloads.list();
       case 'waitForDownload':

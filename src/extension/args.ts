@@ -78,6 +78,16 @@ export function parseArgs(input: unknown): BrowserToolArgs {
   }
   if ((action === 'wait' || action === 'waitForDownload') && data.timeout != null) args.timeout = integer(data.timeout, 'timeout', 1, 15000);
   switch (args.action) {
+    case 'reactInspect':
+      args.nodeId = integer(data.nodeId, 'nodeId', 1, Number.MAX_SAFE_INTEGER);
+      break;
+    case 'webmcpInvoke':
+      if (data.confirm !== true) throw new Error('webmcpInvoke requires explicit user permission and confirm: true');
+      args.name = nonempty(data.name, 'name');
+      if (!data.arguments || typeof data.arguments !== 'object' || Array.isArray(data.arguments)) throw new Error('arguments must be a JSON object');
+      args.arguments = data.arguments as Record<string, unknown>;
+      args.confirm = true;
+      break;
     case 'inspect': {
       const field = INSPECT_FIELDS.find(item => item === (data.field ?? 'text'));
       if (!field) throw new Error(`field must be one of ${INSPECT_FIELDS.join(', ')}`);
