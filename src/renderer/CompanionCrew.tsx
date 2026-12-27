@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import type { CompanionState } from '../shared/companion.ts';
-import { gear, habitat, newCrew, pets, progressCrew, type CrewRecord, type Pet } from './companionCrew.ts';
+import { gear, habitat, newCrew, pets, progressCrew, requirement, restoreCrew, slotOf, toggleGear, type CrewRecord, type Gear, type Outfit, type Pet, type Slot } from './companionCrew.ts';
+import { OutfitArt } from './CompanionOutfit.tsx';
 import { Icon } from './Icon.tsx';
 import './companionCrew.css';
 
@@ -29,10 +30,7 @@ export function useCrew(state: CompanionState): Crew {
   const [record, set] = useState<CrewRecord>(() => {
     try {
       const saved = localStorage.getItem(key);
-      if (saved) {
-        const data = JSON.parse(saved) as CrewRecord;
-        if (data && pets.includes(data.favourite) && data.names && [data.bugs, data.earned, data.scrapbook, data.souvenirs].every(Array.isArray)) return data;
-      }
+      if (saved) return restoreCrew(JSON.parse(saved), Date.now());
     } catch {
       /* An unavailable store still allows in-memory play. */
     }
@@ -80,12 +78,11 @@ function Portrait({ pet }: { pet: Pet }) {
 
 export function CrewPanel({ crew, close }: { crew: Crew; close: () => void }) {
   const [page, show] = useState('Crew');
-  const { names, favourite, change, wearing, project } = crew;
-  const requirements = ['First commit', '5 workers', `${crew.bugs.length}/100 fixes`, 'First release', 'Recovery'];
+  const { names, favourite, change, project } = crew;
   return (
     <section className="crew-panel" aria-label="Companion crew">
       <header>
-        {['Crew', 'Gear', 'Scrapbook'].map(label => (
+        {['Crew', 'Wardrobe', 'Scrapbook'].map(label => (
           <button type="button" key={label} aria-pressed={page === label} onClick={() => show(label)}>
             {label}
           </button>
@@ -94,7 +91,7 @@ export function CrewPanel({ crew, close }: { crew: Crew; close: () => void }) {
           <Icon name="close" />
         </button>
       </header>
-      <div className="crew-scroll">
+      <div className="crew-scroll" key={page}>
         {crew.unsaved && <p role="alert">Can’t save changes on this device.</p>}
         {page === 'Crew' ? (
           <>
@@ -130,21 +127,11 @@ export function CrewPanel({ crew, close }: { crew: Crew; close: () => void }) {
             </label>
             <p>{project ? habitat(project).label : 'Open a project for its habitat'}</p>
           </>
-        ) : page === 'Gear' ? (
-          <>
-            {gear.map((item, i) => {
-              const earned = crew.earned.includes(item);
-              return (
-                <button type="button" key={item} disabled={!earned} aria-pressed={wearing === item} onClick={() => change({ wearing: wearing === item ? null : item })}>
-                  {item}
-                  <small>{earned ? (wearing === item ? 'Take off' : 'Wear') : requirements[i]}</small>
-                </button>
-              );
-            })}
-            <p>{crew.groupUnlocked ? 'Rare group routine unlocked' : 'Five workers unlock a group routine'}</p>
-          </>
+        ) : page === 'Wardrobe' ? (
+          <Wardrobe crew={crew} />
         ) : (
           <>
+            <p>{crew.groupUnlocked ? 'Rare group routine unlocked' : 'Five workers unlock a group routine'}</p>
             <strong>Souvenirs · {crew.souvenirs.length}</strong>
             {!crew.souvenirs.length && <p>Finish a task to collect a souvenir from its project.</p>}
             {crew.souvenirs.map(id => {
@@ -171,23 +158,138 @@ export function CrewPanel({ crew, close }: { crew: Crew; close: () => void }) {
   );
 }
 
-function Signature({ pet }: { pet: Pet }) {
+const choices = {
+  costume: gear.filter(item => slotOf(item) === 'costume'),
+  accessory: gear.filter(item => slotOf(item) === 'accessory'),
+};
+
+function Wardrobe({ crew }: { crew: Crew }) {
+  const { favourite, names, earned } = crew;
+  const outfit = crew.outfits[favourite] ?? {};
+  const [slot, setSlot] = useState<Slot>('costume');
+  const [item, select] = useState<Gear | undefined>(outfit.costume ?? 'Star cape');
+  const wearing = !!item && outfit[slot] === item;
+  const locked = !!item && !earned.includes(item);
+  return (
+    <>
+      <div className="wardrobe-slots" role="group" aria-label="Outfit slot">
+        {(['costume', 'accessory'] as const).map(category => (
+          <button
+            key={category}
+            type="button"
+            aria-pressed={slot === category}
+            onClick={() => {
+              setSlot(category);
+              select(outfit[category] ?? choices[category][0]);
+            }}
+          >
+            {category === 'costume' ? 'Costumes' : 'Accessories'}
+          </button>
+        ))}
+      </div>
+      <div className="wardrobe-preview">
+        <Preview pet={favourite} outfit={item && !wearing ? { ...outfit, [slot]: item } : outfit} />
+        <div className="wardrobe-caption">
+          <div aria-live="polite">
+            <p className="ellipsis">
+              {names[favourite]} · {wearing ? 'Wearing' : 'Preview'}
+            </p>
+            <strong>{item ?? 'Nothing worn'}</strong>
+          </div>
+          {item && (
+            <button
+              type="button"
+              className="wardrobe-action"
+              disabled={locked}
+              onClick={() => {
+                crew.change({ outfits: toggleGear(crew, item) });
+                if (wearing) select(undefined);
+              }}
+            >
+              {locked ? `Locked · ${requirement(item, crew)}` : wearing ? 'Take off' : 'Wear'}
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="wardrobe-grid" key={slot} role="group" aria-label="Try on">
+        {choices[slot].map(choice => {
+          const worn = outfit[slot] === choice;
+          const available = earned.includes(choice);
+          const label = available ? (worn ? `${choice} · Wearing` : choice) : `${choice} · Locked · ${requirement(choice, crew)}`;
+          return (
+            <button key={choice} type="button" data-gear={choice} aria-pressed={item === choice} title={label} aria-label={label} onClick={() => select(choice)}>
+              <Preview pet={favourite} outfit={{ [slot]: choice }} />
+              {worn ? (
+                <Icon name="check" />
+              ) : (
+                !available && (
+                  <svg className="wardrobe-lock" width="11" height="12" viewBox="0 0 11 12" aria-hidden="true">
+                    <rect x="1" y="5" width="9" height="7" rx="2" fill="currentColor" />
+                    <path d="M3 6V4a2.5 2.5 0 0 1 5 0v2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                  </svg>
+                )
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+/** Static resting pose; the dressing room and desktop share signatures and outfit layers. */
+function Preview({ pet, outfit }: { pet: Pet; outfit: Outfit }) {
+  return (
+    <svg className="wardrobe-pet" viewBox="54 16 152 126" aria-hidden="true">
+      <path className="solid" d="M130 60V45" />
+      <circle className="bulb" cx="130" cy="43" r="5" />
+      <rect className="solid" x="112" y="124" width="14" height="14" rx="6" />
+      <rect className="solid" x="134" y="124" width="14" height="14" rx="6" />
+      <path className="ring" d="M84 100a46 11 0 0 1 92 0" />
+      <circle className="shell" cx="130" cy="94" r="35" />
+      <path className="shine" d="M103 82a30 30 0 0 1 17-20" />
+      <rect className="face" x="105" y="75" width="50" height="31" rx="14" />
+      <ellipse className="eye" cx="119" cy="89" rx="4.5" ry="6" />
+      <ellipse className="eye" cx="141" cy="89" rx="4.5" ry="6" />
+      <path className="ring" d="M84 100a46 11 0 0 0 92 0" />
+      <g className="crew-art" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="#15141a">
+        <Signature pet={pet} outfit={outfit} />
+        <OutfitArt outfit={outfit} />
+      </g>
+      <circle className="shell" cx="88" cy="106" r="8.5" />
+      <circle className="shell" cx="172" cy="106" r="8.5" />
+    </svg>
+  );
+}
+
+function Signature({ pet, outfit }: { pet: Pet; outfit: Outfit }) {
+  const { costume, accessory } = outfit;
+  const head =
+    costume !== 'Dragon suit' &&
+    costume !== 'Rocket suit' &&
+    accessory !== 'Captain’s hat' &&
+    accessory !== 'Wizard hat' &&
+    accessory !== 'Flower crown' &&
+    accessory !== 'Pilot goggles' &&
+    accessory !== 'Sprout';
+  const prop = !costume && accessory !== 'Bow tie';
   switch (pet) {
     case 'orange':
       return (
         <>
-          <path d="M112 70l6-9h24l6 9z" />
-          <path d="M125 65h10" />
-          <g className="crew-check">
-            <rect x="151" y="101" width="19" height="23" rx="3" />
-            <path d="M156 101v-3h9v3m-9 7 2 2 4-5m-6 11h9" />
-          </g>
+          {head && <path d="M112 70l6-9h24l6 9zM125 65h10" />}
+          {prop && (
+            <g className="crew-check">
+              <rect x="151" y="101" width="19" height="23" rx="3" />
+              <path d="M156 101v-3h9v3m-9 7 2 2 4-5m-6 11h9" />
+            </g>
+          )}
         </>
       );
     case 'mint':
       return (
         <>
-          <path d="M119 62Q102 67 99 48Q116 48 119 62M135 59Q138 45 154 47Q151 62 135 59" />
+          {head && <path d="M119 62Q102 67 99 48Q116 48 119 62M135 59Q138 45 154 47Q151 62 135 59" />}
           <g className="crew-lens">
             <path d="M163 99l11 14" strokeWidth="5" />
             <circle cx="156" cy="91" r="12" fill="#8fffff25" strokeWidth="3" />
@@ -198,71 +300,36 @@ function Signature({ pet }: { pet: Pet }) {
     case 'gold':
       return (
         <g className="crew-dash">
-          <path fill="currentColor" d="M103 72L94 49l17 12 5-13 8 12m15 1 6-15 4 16 19-13-10 25M98 90l-15-11 6 11-10 1 18 8m65-9 15-11-6 11 10 1-18 8" />
+          {head && <path fill="currentColor" d="M103 72L94 49l17 12 5-13 8 12m15 1 6-15 4 16 19-13-10 25" />}
+          {prop && <path fill="currentColor" d="M98 90l-15-11 6 11-10 1 18 8m65-9 15-11-6 11 10 1-18 8" />}
         </g>
       );
     case 'purple':
       return (
         <>
-          <path d="M101 75L93 49l26 13M159 75l8-26-26 13" />
+          {head && <path d="M101 75L93 49l26 13M159 75l8-26-26 13" />}
           <path fill="none" d="M108 89a11 11 0 1 0 22 0a11 11 0 1 0-22 0M130 89a11 11 0 1 0 22 0a11 11 0 1 0-22 0" />
-          <path d="M130 112q-13-8-30-6l4 21q14-1 26 6 12-7 26-6l4-21q-17-2-30 6v21z" />
-          <path className="crew-page" d="M130 112l20-10-1 18-19 12z" fill="#eadfff" />
+          {prop && (
+            <>
+              <path d="M130 112q-13-8-30-6l4 21q14-1 26 6 12-7 26-6l4-21q-17-2-30 6v21z" />
+              <path className="crew-page" d="M130 112l20-10-1 18-19 12z" fill="#eadfff" />
+            </>
+          )}
         </>
       );
     case 'blue':
       return (
         <>
-          <path d="M103 73V54h8v12m38 0V54h8v19M97 83H87v19h10m66-19h10v19h-10M99 74h62l-4-6h-54z" />
-          <g className="crew-cog">
-            <path d="M130 108v20m-10-10h20m-17-7 14 14m0-14-14 14" strokeWidth="4" />
-            <circle cx="130" cy="118" r="6" strokeWidth="3" />
-          </g>
+          {head && <path d="M103 73V54h8v12m38 0V54h8v19M99 74h62l-4-6h-54z" />}
+          {prop && (
+            <g className="crew-cog">
+              <path d="M130 108v20m-10-10h20m-17-7 14 14m0-14-14 14" strokeWidth="4" />
+              <circle cx="130" cy="118" r="6" strokeWidth="3" />
+            </g>
+          )}
+          {accessory !== 'Backpack' && <path d="M97 83H87v19h10m66-19h10v19h-10" />}
         </>
       );
-  }
-}
-
-function Accessory({ item }: { item: CrewRecord['wearing'] }) {
-  switch (item) {
-    case 'Backpack':
-      return (
-        <g stroke="#ffbe79" fill="#7d3d29">
-          <rect x="79" y="89" width="22" height="35" rx="6" />
-          <path d="M79 101h22m-17 5h12v11H84zM85 89v-6h10v6" />
-        </g>
-      );
-    case 'Captain’s hat':
-      return (
-        <g stroke="#ffdb68" fill="#152749">
-          <path fill="#fff5dd" d="M109 65q-13-13 3-15l18-5 18 5q16 2 3 15z" />
-          <path d="M109 63h42v6q-21 9-42 0z" />
-          <path d="M130 50v10m-5-4q5 8 10 0" stroke="#152749" />
-        </g>
-      );
-    case 'Golden net':
-      return (
-        <g stroke="#ffd54c" fill="#ffcf4326">
-          <path d="M100 121L80 89M62 62l-2 23 21 4M64 71l10 16M72 80l-11 1" />
-          <ellipse cx="72" cy="75" rx="17" ry="9" transform="rotate(51 72 75)" />
-        </g>
-      );
-    case 'Rocket suit':
-      return (
-        <g stroke="#fff0df" fill="#db443b">
-          <path d="M96 94l-15 19v15l22-10zm68 0 15 19v15l-22-10zM110 64l20-25 20 25z" />
-          <path d="M87 126l3 12 6-14m77 2-3 12-6-14" fill="#ffab33" />
-        </g>
-      );
-    case 'Bandage':
-      return (
-        <g transform="rotate(-40 105 79)" stroke="#ffdfb3" fill="#ad6543">
-          <rect x="92" y="74" width="26" height="10" rx="5" />
-          <path d="M102 79h6m-3-3v6" />
-        </g>
-      );
-    case null:
-      return null;
   }
 }
 
@@ -298,11 +365,12 @@ function Habitat({ project, collected }: { project: string; collected: boolean }
 }
 
 export function CrewArt({ crew }: { crew: Crew }) {
+  const outfit = crew.outfits[crew.favourite] ?? {};
   return (
     <g className="crew-art" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="#15141a" pointerEvents="none">
       {crew.project && <Habitat project={crew.project} collected={crew.souvenirs.includes(crew.project)} />}
-      <Signature pet={crew.favourite} />
-      <Accessory item={crew.wearing} />
+      <Signature pet={crew.favourite} outfit={outfit} />
+      <OutfitArt outfit={outfit} />
     </g>
   );
 }
