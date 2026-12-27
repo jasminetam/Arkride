@@ -1,6 +1,17 @@
-import { BROWSER_ACTIONS, type BrowserAction, type BrowserToolArgs } from '../shared/browser.ts';
+import { BROWSER_ACTIONS, INSPECT_FIELDS, WAIT_STATES, type BrowserAction, type BrowserToolArgs } from '../shared/browser.ts';
 
-const POINTED: readonly BrowserAction[] = ['click', 'hover', 'drag', 'type', 'select', 'scroll'];
+const POINTED: readonly BrowserAction[] = ['click', 'hover', 'drag', 'type', 'scroll'];
+const TARGETED: readonly BrowserAction[] = ['select', 'focus', 'check', 'uncheck', 'highlight', 'scrollIntoView', 'fill'];
+
+function nonempty(value: unknown, key: string) {
+  if (typeof value !== 'string' || !value.trim()) throw new Error(`${key} must be a nonempty string`);
+  return value;
+}
+
+function integer(value: unknown, key: string, min: number, max: number) {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) throw new Error(`${key} must be an integer from ${min} to ${max}`);
+  return value;
+}
 const coordinate = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
 /** The address when it is a web page; nothing else may be opened. */
@@ -28,33 +39,103 @@ export function checkPage(address: string | undefined) {
 /** Checks what the model sent; the fields an action does not use are dropped. */
 export function parseArgs(input: unknown): BrowserToolArgs {
   if (typeof input !== 'object' || !input) throw new Error('Invalid browser arguments');
-  const { action, tabId, ref, x, y, toX, toY, button, count, text, key, url, deltaX, deltaY, accept } = input as Record<string, unknown>;
+  const data = input as Record<string, unknown>;
+  const { action, tabId, ref, selector, frame, x, y, toX, toY, button, count, text, key, url, deltaX, deltaY, accept } = data;
   if (!BROWSER_ACTIONS.includes(action as BrowserAction)) throw new Error(`action must be one of ${BROWSER_ACTIONS.join(', ')}`);
   const args: BrowserToolArgs = { action: action as BrowserAction };
   if (tabId != null) {
     if (!Number.isSafeInteger(tabId) || (tabId as number) < 0) throw new Error('tabId must be a tab id from list');
     args.tabId = tabId as number;
   }
-  if (POINTED.includes(args.action)) {
+  const pointed = POINTED.includes(args.action);
+  const targeted = TARGETED.includes(args.action);
+  const mouse = action === 'mouseDown' || action === 'mouseUp';
+  if (pointed || targeted || action === 'inspect' || action === 'wait') {
     if (ref != null) {
       if (typeof ref !== 'string' || !/^e[1-9]\d{0,8}$/.test(ref)) throw new Error('ref must be one from read, such as e12');
-      if (x != null || y != null) throw new Error('Give either ref or x and y, not both');
+      if (selector != null) throw new Error('Give either ref or selector, not both');
       args.ref = ref;
-    } else if (x != null || y != null) {
+    } else if (selector != null) args.selector = nonempty(selector, 'selector');
+    else if (targeted) throw new Error(`${action} needs ref or selector`);
+  }
+  if (frame != null && (pointed || targeted || action === 'read' || action === 'inspect' || action === 'wait')) {
+    if ((pointed || action === 'select') && !args.selector) throw new Error('Use frame with selector, or a ref alone');
+    args.frame = nonempty(frame, 'frame');
+  }
+  if (pointed || mouse) {
+    if (x != null || y != null) {
+      if (args.ref || args.selector) throw new Error('Give either ref, selector or x and y');
       if (!coordinate(x) || !coordinate(y)) throw new Error('x and y must both be positions in the viewport');
       args.x = x;
       args.y = y;
-    } else if (args.action === 'click' || args.action === 'hover' || args.action === 'drag') {
-      throw new Error(`${args.action} needs ref, or x and y`);
+    } else if (!args.ref && !args.selector && (action === 'click' || action === 'hover' || action === 'drag')) {
+      throw new Error(`${action} needs ref, selector or x and y`);
     }
   }
   switch (args.action) {
+    case 'inspect': {
+      const field = INSPECT_FIELDS.find(item => item === (data.field ?? 'text'));
+      if (!field) throw new Error(`field must be one of ${INSPECT_FIELDS.join(', ')}`);
+      args.field = field;
+      if (field === 'attr') args.name = nonempty(data.name, 'name');
+      break;
+    }
+    case 'wait': {
+      const target = args.ref || args.selector;
+      if (Number(!!target) + Number(text != null) + Number(url != null) !== 1) throw new Error('wait needs exactly one target, text or url');
+      if (target) {
+        args.state = WAIT_STATES.find(item => item === (data.state ?? 'visible'));
+        if (!args.state) throw new Error(`state must be one of ${WAIT_STATES.join(', ')}`);
+      } else if (data.state != null) throw new Error('state requires a target');
+      else if (text != null) args.text = nonempty(text, 'text');
+      else args.url = nonempty(url, 'url');
+      if (data.timeout != null) args.timeout = integer(data.timeout, 'timeout', 1, 15000);
+      break;
+    }
+    case 'screenshot':
+      if (frame != null) throw new Error('screenshot only supports the top frame');
+      if (data.fullPage != null) {
+        if (typeof data.fullPage !== 'boolean') throw new Error('fullPage must be a boolean');
+        args.fullPage = data.fullPage;
+      }
+      if (selector != null) {
+        if (args.fullPage) throw new Error('Choose selector or fullPage');
+        args.selector = nonempty(selector, 'selector');
+      }
+      if (data.format != null) {
+        if (data.format !== 'png' && data.format !== 'jpeg') throw new Error('format must be png or jpeg');
+        args.format = data.format;
+      }
+      if (data.quality != null) {
+        if (args.format !== 'jpeg') throw new Error('quality requires jpeg');
+        args.quality = integer(data.quality, 'quality', 0, 100);
+      }
+      break;
+    case 'emulate':
+      if (data.reset === true) {
+        if (data.width != null || data.height != null) throw new Error('Choose reset or dimensions');
+        args.reset = true;
+      } else {
+        if (data.reset != null && data.reset !== false) throw new Error('reset must be a boolean');
+        args.width = integer(data.width, 'width', 1, 10000);
+        args.height = integer(data.height, 'height', 1, 10000);
+      }
+      break;
+    case 'pushState': {
+      const address = nonempty(url, 'url');
+      const resolved = new URL(address, 'https://example.invalid/');
+      if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') throw new Error('pushState needs a same-origin web url');
+      args.url = address;
+      break;
+    }
+    case 'mouseDown':
+    case 'mouseUp':
     case 'click':
       if (button != null) {
         if (button !== 'left' && button !== 'right' && button !== 'middle') throw new Error('button must be left, right or middle');
         args.button = button;
       }
-      if (count != null) {
+      if (action === 'click' && count != null) {
         if (count !== 1 && count !== 2 && count !== 3) throw new Error('count must be 1, 2 or 3');
         args.count = count;
       }
@@ -65,11 +146,9 @@ export function parseArgs(input: unknown): BrowserToolArgs {
       args.toY = toY;
       break;
     case 'type':
-      if (typeof text !== 'string') throw new Error('type needs text');
-      args.text = text;
-      break;
+    case 'fill':
     case 'select':
-      if (!args.ref || typeof text !== 'string') throw new Error('select needs ref, and the option as text');
+      if (typeof text !== 'string') throw new Error(`${action} needs text`);
       args.text = text;
       break;
     case 'dialog':
@@ -82,8 +161,10 @@ export function parseArgs(input: unknown): BrowserToolArgs {
       // Never the tab the user happens to look at.
       if (args.tabId === undefined) throw new Error(`${args.action} needs tabId`);
       break;
+    case 'keyDown':
+    case 'keyUp':
     case 'press':
-      if (typeof key !== 'string' || !key) throw new Error('press needs key');
+      if (typeof key !== 'string' || !key) throw new Error(`${action} needs key`);
       args.key = key;
       break;
     case 'scroll':

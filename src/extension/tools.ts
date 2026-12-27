@@ -1,8 +1,11 @@
 import type { BrowserToolArgs, BrowserToolContent } from '../shared/browser.ts';
 import { browserActionLabel, type BrowserActivity } from '../shared/browserActivity.ts';
 import { checkPage, controllable, parseArgs } from './args.ts';
-import { parseKey } from './keys.ts';
+import { diagnostics, forgetDiagnostics, recordDiagnostic } from './browserDiagnostics.ts';
+import { domAction } from './domActions.ts';
+import { HeldInput } from './heldInput.ts';
 import { installPage, type PageApi, type Spot } from './page.ts';
+import { pageMetrics, pageVitals, screenshotClip, webmcpList } from './pageMeasurements.ts';
 import { ToolQueue } from './queue.ts';
 import { openGroupedTab } from './tabGroups.ts';
 import { localId, publicId } from './tabIds.ts';
@@ -14,6 +17,7 @@ const queue = new ToolQueue();
 const listeners = new Set<() => void>();
 /** Tabs this page attached the debugger to, with the timer that detaches it. */
 const attached = new Map<number, number>();
+const inputs = new Map<number, HeldInput>();
 /** The dialogs that hold up their page, as told to the agent. Seen while the debugger is attached. */
 const dialogs = new Map<number, string>();
 const dialogListeners = new Set<(tabId: number) => void>();
@@ -105,13 +109,7 @@ export function subscribe(listener: () => void) {
 function apply(value: boolean) {
   if (on === value) return;
   on = value;
-  if (!on) {
-    queue.clear(OFF);
-    clearActivity();
-    detachAll();
-    for (const tabId of pointed) void page(tabId, 'removeCursor').catch(() => {}); // The tab may be gone.
-    pointed.clear();
-  }
+  if (!on) disconnect(OFF);
   for (const listener of listeners) listener();
 }
 
@@ -129,6 +127,8 @@ export async function init() {
   chrome.debugger.onDetach.addListener(({ tabId }, reason) => {
     if (tabId === undefined) return;
     dialogs.delete(tabId);
+    inputs.delete(tabId);
+    forgetDiagnostics(tabId);
     if (!attached.has(tabId)) return;
     clearTimeout(attached.get(tabId));
     attached.delete(tabId);
@@ -139,6 +139,7 @@ export async function init() {
   chrome.debugger.onEvent.addListener(({ tabId }, method, params) => {
     if (tabId === undefined) return;
     if (method === 'Page.javascriptDialogClosed') dialogs.delete(tabId);
+    recordDiagnostic(tabId, method, params);
     if (method !== 'Page.javascriptDialogOpening') return;
     const { type, message } = params as { type: string; message: string };
     dialogs.set(tabId, `a dialog (${type}): ${JSON.stringify(oneLine(message).slice(0, 1000))}`);
@@ -178,17 +179,32 @@ export function cancel(id: number) {
 
 /** The desktop is gone: nobody waits for the actions any more. */
 export function stop() {
-  queue.clear('Disconnected from Arkride desktop.');
+  disconnect('Disconnected from Arkride desktop.');
+}
+
+function disconnect(reason: string) {
+  queue.clear(reason);
   clearActivity();
-  detachAll();
+  for (const tabId of attached.keys()) detach(tabId);
+  for (const tabId of pointed) void page(tabId, 'removeCursor').catch(() => {}); // The tab may be gone.
+  pointed.clear();
 }
 
 // The debugger
+
+function releaseInput(tabId: number) {
+  inputs.get(tabId)?.release((method, params) => {
+    void chrome.debugger.sendCommand({ tabId }, method, params).catch(() => {}); // The target may have closed.
+  });
+}
 
 function detach(tabId: number) {
   clearTimeout(attached.get(tabId));
   attached.delete(tabId);
   dialogs.delete(tabId);
+  releaseInput(tabId);
+  inputs.delete(tabId);
+  forgetDiagnostics(tabId);
   void chrome.debugger.detach({ tabId }).catch(() => {}); // Already gone with its tab.
 }
 
@@ -196,10 +212,6 @@ function detach(tabId: number) {
 function detachIdle(tabId: number) {
   if (dialogs.has(tabId)) attached.set(tabId, self.setTimeout(detachIdle, IDLE, tabId));
   else detach(tabId);
-}
-
-function detachAll() {
-  for (const tabId of attached.keys()) detach(tabId);
 }
 
 async function attach(tabId: number, signal: AbortSignal) {
@@ -213,6 +225,7 @@ async function attach(tabId: number, signal: AbortSignal) {
     fresh = false;
   }
   attached.set(tabId, self.setTimeout(detachIdle, IDLE, tabId));
+  if (!inputs.has(tabId)) inputs.set(tabId, new HeldInput());
   if (signal.aborted) detach(tabId);
   signal.throwIfAborted();
   if (fresh) {
@@ -315,21 +328,26 @@ async function aim(tabId: number, args: BrowserToolArgs, signal: AbortSignal): P
   return ref ? page(tabId, 'locate', ref, true) : spot;
 }
 
-const mouse = (tabId: number, type: string, { x, y }: Spot, extra: object, signal?: AbortSignal) => send(tabId, 'Input.dispatchMouseEvent', { type, x, y, ...extra }, signal);
+function mouse(tabId: number, type: string, spot: Spot, extra: Parameters<HeldInput['mouse']>[2], signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const input = inputs.get(tabId);
+  if (!input) throw new Error('Browser debugger detached.');
+  return send(tabId, 'Input.dispatchMouseEvent', input.mouse(type, spot, extra), signal);
+}
 
 async function click(tabId: number, args: BrowserToolArgs, signal: AbortSignal) {
   const spot = await aim(tabId, args, signal);
   await mouse(tabId, 'mouseMoved', spot, {}, signal);
   const button = args.button ?? 'left';
-  const buttons = { left: 1, right: 2, middle: 4 }[button];
   for (let clickCount = 1; clickCount <= (args.count ?? 1); clickCount++) {
     signal.throwIfAborted();
     await page(tabId, 'pressCursor', spot.x, spot.y);
     signal.throwIfAborted();
+    const pressed = mouse(tabId, 'mousePressed', spot, { button, clickCount }, signal);
     try {
-      await mouse(tabId, 'mousePressed', spot, { button, buttons, clickCount }, signal);
+      await pressed;
     } finally {
-      await mouse(tabId, 'mouseReleased', spot, { button, buttons: 0, clickCount });
+      if (inputs.has(tabId)) await mouse(tabId, 'mouseReleased', spot, { button, clickCount });
     }
   }
   return spot;
@@ -346,8 +364,9 @@ async function drag(tabId: number, args: BrowserToolArgs, signal: AbortSignal) {
   await page(tabId, 'pressCursor', start.x, start.y);
   signal.throwIfAborted();
   let spot = start;
+  const pressed = mouse(tabId, 'mousePressed', start, { button: 'left', clickCount: 1 }, signal);
   try {
-    await mouse(tabId, 'mousePressed', start, { button: 'left', buttons: 1, clickCount: 1 }, signal);
+    await pressed;
     const steps = Math.min(24, Math.max(2, Math.ceil(Math.hypot(x - start.x, y - start.y) / 20)));
     for (let i = 1; i <= steps; i++) {
       signal.throwIfAborted();
@@ -355,43 +374,43 @@ async function drag(tabId: number, args: BrowserToolArgs, signal: AbortSignal) {
       await page(tabId, 'moveCursor', next.x, next.y, true);
       signal.throwIfAborted();
       spot = next;
-      await mouse(tabId, 'mouseMoved', spot, { button: 'left', buttons: 1 }, signal);
+      await mouse(tabId, 'mouseMoved', spot, { button: 'left' }, signal);
     }
   } finally {
-    await mouse(tabId, 'mouseReleased', spot, { button: 'left', buttons: 0, clickCount: 1 });
+    if (inputs.has(tabId)) await mouse(tabId, 'mouseReleased', spot, { button: 'left', clickCount: 1 });
   }
   return `Dragged ${start.label} to ${x},${y}.`;
 }
 
 async function press(tabId: number, input: string, signal: AbortSignal) {
-  const { text: typed, commands, ...key } = parseKey(input);
-  await send(tabId, 'Input.dispatchKeyEvent', { type: typed ? 'keyDown' : 'rawKeyDown', ...key, text: typed, commands }, signal);
-  await send(tabId, 'Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+  signal.throwIfAborted();
+  const held = inputs.get(tabId)!;
+  const down = held.key(input, true);
+  try {
+    await send(tabId, 'Input.dispatchKeyEvent', down, signal);
+  } finally {
+    if (inputs.get(tabId) === held) await send(tabId, 'Input.dispatchKeyEvent', held.key(input, false));
+  }
 }
 
-async function screenshot(tabId: number, signal: AbortSignal): Promise<BrowserToolContent[]> {
-  const { width, height } = await page(tabId, 'viewport');
+async function measure<Args extends unknown[], Result>(tabId: number, func: (...args: Args) => Result, ...args: Args) {
+  const [frame] = await answered(tabId, chrome.scripting.executeScript({ target: { tabId }, injectImmediately: true, func, args }));
+  if (!frame?.result) throw new Error('The page changed during the action. Read it again.');
+  return frame.result;
+}
+
+async function screenshot(tabId: number, args: BrowserToolArgs, signal: AbortSignal): Promise<BrowserToolContent[]> {
+  const { clip, error } = await measure(tabId, screenshotClip, !!args.fullPage, args.selector ?? null);
+  if (!clip) throw new Error(error);
+  const { format = 'png', quality } = args;
   await page(tabId, 'showCursor', false);
-  let data: string;
   try {
-    ({ data } = (await send(tabId, 'Page.captureScreenshot', { format: 'jpeg', quality: 90 }, signal)) as { data: string });
+    const params = { format, clip, captureBeyondViewport: true, ...(quality === undefined ? {} : { quality }) };
+    const { data } = (await send(tabId, 'Page.captureScreenshot', params, signal)) as { data: string };
+    return [{ type: 'image', data, mimeType: `image/${format}` }];
   } finally {
     await page(tabId, 'showCursor', true);
   }
-  // Display scaling and zoom make the picture larger than the positions a click takes.
-  const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), char => char.charCodeAt(0))]));
-  const canvas = new OffscreenCanvas(width, height);
-  const context = canvas.getContext('2d')!;
-  context.imageSmoothingQuality = 'high';
-  context.drawImage(bitmap, 0, 0, width, height);
-  bitmap.close();
-  const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.8 });
-  const reader = new FileReader();
-  const encoded = Promise.withResolvers<string>();
-  reader.onload = () => encoded.resolve((reader.result as string).split(',')[1]!);
-  reader.onerror = () => encoded.reject(reader.error);
-  reader.readAsDataURL(blob);
-  return [{ type: 'image', data: await encoded.promise, mimeType: 'image/jpeg' }];
 }
 
 async function list() {
@@ -416,6 +435,7 @@ const dialogNote = (tabId: number) => (dialogs.has(tabId) ? `\nThe page shows ${
 async function act(args: BrowserToolArgs, signal: AbortSignal): Promise<BrowserToolContent[]> {
   const { action } = args;
   if (action === 'list') return text(await list());
+  if (action === 'devices') return text('Viewport presets for emulate (width × height in CSS pixels): phone 390 × 844, tablet 768 × 1024, desktop 1440 × 900.');
   if (action === 'open') {
     const tab = await openGroupedTab(args.url!, signal);
     targetActivity(signal, tab.id!, tab);
@@ -446,11 +466,24 @@ async function act(args: BrowserToolArgs, signal: AbortSignal): Promise<BrowserT
   }
 
   checkPage(tab.url);
+  if (action === 'dialogInfo') return text(dialogs.get(tabId) ?? 'No dialog observed by Arkride in this tab.');
   if (action !== 'dialog' && dialogs.has(tabId)) throw new Error(`The page shows ${dialogs.get(tabId)}. Answer it with the dialog action first.`);
   try {
-    if (action === 'read') return text(await page(tabId, 'read'));
+    if (action === 'read') return text(args.frame ? await page(tabId, 'read', args.frame) : await page(tabId, 'read'));
+    if (action === 'metrics') return text(JSON.stringify(await measure(tabId, pageMetrics)));
+    if (action === 'vitals') return text(JSON.stringify(await measure(tabId, pageVitals)));
+    if (action === 'webmcpList') return text(JSON.stringify(await measure(tabId, webmcpList)));
+    if (['inspect', 'wait', 'frames', 'focus', 'check', 'uncheck', 'highlight', 'scrollIntoView', 'pushState', 'fill'].includes(action)) {
+      if (['check', 'uncheck', 'fill', 'focus'].includes(action)) pointed.add(tabId);
+      return text(await domAction(tabId, args, signal));
+    }
+    if (args.selector && action !== 'screenshot') {
+      const ref = args.frame ? await page(tabId, 'resolveRef', args.selector, args.frame) : await page(tabId, 'resolveRef', args.selector);
+      args = { ...args, ref };
+    }
     return await operate(tabId, args, signal);
   } catch (error) {
+    if (action === 'keyDown' || action === 'mouseDown' || action === 'mouseUp') releaseInput(tabId);
     if (!(error instanceof DialogOpened)) throw error;
     return text(`During this ${action} the page opened ${error.message}. It stands still until you answer with the dialog action.`);
   }
@@ -471,7 +504,37 @@ async function operate(tabId: number, args: BrowserToolArgs, signal: AbortSignal
     await attach(tabId, signal);
     signal.throwIfAborted();
   }
-  if (action === 'screenshot') return screenshot(tabId, signal);
+  if (action === 'screenshot') return screenshot(tabId, args, signal);
+  if (['console', 'errors', 'clearConsole', 'requests', 'clearRequests'].includes(action)) {
+    return text(await diagnostics(tabId, action, method => send(tabId, method, {}, signal)));
+  }
+  if (action === 'emulate') {
+    if (args.reset) {
+      await send(tabId, 'Emulation.clearDeviceMetricsOverride', {}, signal);
+      return text('Restored the browser viewport.');
+    }
+    const { width, height } = args;
+    await send(tabId, 'Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: false }, signal);
+    return text(`Emulating a ${width} × ${height} viewport until reset or debugger detach.`);
+  }
+  if (action === 'keyDown' || action === 'keyUp') {
+    const down = action === 'keyDown';
+    await send(tabId, 'Input.dispatchKeyEvent', inputs.get(tabId)!.key(args.key!, down), signal);
+    signal.throwIfAborted();
+    return text(down ? 'Key held.' : 'Key released.');
+  }
+  if (action === 'mouseDown' || action === 'mouseUp') {
+    const down = action === 'mouseDown';
+    const button = args.button ?? 'left';
+    const last = inputs.get(tabId)!.spot;
+    const spot = await aim(tabId, args.x === undefined && !args.ref && last ? { ...args, x: last.x, y: last.y } : args, signal);
+    await mouse(tabId, 'mouseMoved', spot, {}, signal);
+    signal.throwIfAborted();
+    if (down) await page(tabId, 'pressCursor', spot.x, spot.y);
+    await mouse(tabId, down ? 'mousePressed' : 'mouseReleased', spot, { button, clickCount: 1 }, signal);
+    signal.throwIfAborted();
+    return text(`${button} button ${down ? 'held' : 'released'} at ${spot.x},${spot.y}.`);
+  }
 
   switch (action) {
     case 'click':

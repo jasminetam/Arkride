@@ -180,7 +180,12 @@ The bar and cursor can disappear during navigation and can’t appear on pages t
 
 The agent can read pages, take screenshots, type, press keys, pick from dropdowns and answer page dialogs. It can hover, click once, twice or three times with the left, right or middle button, drag from an element or point to another point, and scroll horizontally, vertically or both at once. It can open, show, reload and close tabs and go back or forward in their history.
 
-It cannot upload files or run scripts in a page, and it reaches the content of an embedded frame only by position, from a screenshot.
+- **Inspect and interact.** The agent can find elements by a reference from the latest page reading or a CSS selector. It can inspect text, Markdown, HTML, field values, attributes, matching counts, position, styles, accessibility and control states. It can wait for text, part of an address or an element to appear, disappear, become visible or hide (10 seconds by default, up to 15). It can focus, highlight, scroll to, check, uncheck or fill a control, hold and release keys or mouse buttons, and read a dialog before answering. It can add a same-origin history entry without loading a page.
+- **Frames and captures.** The agent can list frames and work inside same-origin frames by selector, name or URL. For cross-origin frames it can only use screen positions. Screenshots can cover the viewport, the full page or an element selected in the top document, as PNG or JPEG.
+- **Layout and performance.** The agent can list viewport presets, set a temporary viewport size and reset it, and read layout and performance measurements. Changing the viewport doesn’t turn the browser into a real mobile device.
+- **Diagnostics.** Ask the agent to start reading console messages, errors or network requests before reproducing an issue. Capture starts on demand for that tab, not retroactively, and ends when the debugger disconnects. The agent can clear captured records. Even request metadata and console messages may contain sensitive information. The agent can list WebMCP tools advertised by a page but cannot invoke them through this action.
+
+The agent cannot upload files or run arbitrary scripts in a page.
 
 Profiles reconnect after browser or desktop restarts. Reload an older unpacked extension once from the extensions page to grant the new **Native Messaging** and **alarms** permissions. A browser restart invalidates old tab IDs. Reattach those tabs before using them. Interrupted actions are not replayed.
 

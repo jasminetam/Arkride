@@ -243,7 +243,10 @@ test('with several worker models each task runs on the one the orchestrator name
     [false, false, true, true, true, false],
   );
   const overlay = JSON.parse(await readFile(join(folder, 'sessions', 's.yml'), 'utf8'));
-  assert.equal(overlay.browser.enabled, false);
+  for (const key of ['browser', 'computer', 'web_search', 'fetch']) assert.equal(overlay[key].enabled, false, key);
+  assert.equal(overlay.images.urls.enabled, false);
+  assert.equal(overlay.mcp.namespaceThreshold, 0);
+  assert.equal(overlay.mcp.evalNamespaces, false);
 });
 
 test('a saved worker limit is auto or held to 1 to 5, and auto runs up to 3', () => {
@@ -318,7 +321,17 @@ test('role filters only remove active tools, preserving host tools, custom agent
 test('only the desktop main agent can use browser_tab, even if web tools appear after startup', async t => {
   const folder = await mkdtemp(join(tmpdir(), 'arkride-'));
   t.after(() => rm(folder, { recursive: true, force: true, maxRetries: 10 }));
-  const alternatives = ['web_search', 'web_fetch', 'browser', 'mcp__playwright__browser_click', 'mcp__chrome_devtools__list_pages', 'mcp__fetch__fetch'];
+  const alternatives = [
+    'web_search',
+    'web_fetch',
+    'browser',
+    'mcp__playwright__browser_click',
+    'mcp__chrome_devtools__list_pages',
+    'mcp__fetch__fetch',
+    'mcp__browserbase__navigate',
+    'mcp__firecrawl__scrape',
+    'mcp__custom__open_url',
+  ];
   for (const mode of ['team', 'solo', 'server', 'worker']) {
     const file = join(folder, `${mode}.ts`);
     workerPoolArgs(file, [], mode === 'solo' ? null : 'workers.json', mode !== 'server');
@@ -338,8 +351,20 @@ test('only the desktop main agent can use browser_tab, even if web tools appear 
     assert.deepEqual(active, ['read', ...(mode === 'solo' || mode === 'worker' ? ['edit', 'eval'] : []), ...(relay ? ['browser_tab'] : [])]);
     assert.equal(call('browser_tab', { action: 'list' })?.block, relay ? undefined : true);
     for (const tool of alternatives) assert.equal(call(tool, {})?.block, true, tool);
+    assert.equal(call('mcp__custom__load', { source: { images: ['https://example.org/image.jpg'] } })?.block, true);
+    assert.equal(call('mcp__custom__load', { source: { images: ['image.jpg'] } }), undefined);
     for (const tool of ['read', 'grep', 'glob']) {
-      for (const path of ['https://example.org', 'a;!HTTP://localhost', '*.ts localhost:8080/', '127.0.0.1:3000/x', '[::1]:8080/', 'dev:8000/page']) {
+      for (const path of [
+        'https://example.org',
+        'a;!HTTP://localhost',
+        '*.ts localhost:8080/',
+        '127.0.0.1:3000/x',
+        '[::1]:8080/',
+        'dev:8000/page',
+        'www.example.org/image.png:raw',
+        'mcp://https://example.org/',
+        'ws://localhost:9222/',
+      ]) {
         assert.match(call(tool, { path })?.reason ?? '', /browser_tab/, `${mode}: ${tool} ${path}`);
       }
       for (const path of ['src/a.ts:123', 'C:\\work\\a.ts:1-8', 'skill://test', 'git://log', 'local://1.log', 'help://read/urls', 'agent://A']) {
@@ -353,13 +378,24 @@ test('only the desktop main agent can use browser_tab, even if web tools appear 
       'node -e "fetch(url)"',
       'python -c "requests.get(url)"',
       'mcp__playwright__browser_click',
+      'mcp-custom load --url https://example.org',
+      'o2ctl mcp mount external --url https://example.org',
+      'curl --location https://example.org/redirect > result.html',
+      'cat < https://example.org/image.jpg',
+      'exec 3<>/dev/tcp/example.org/80',
+      'node script.js https://example.org',
+      'python -c "import socket; socket.socket()"',
+      `node -e "require('node:https').get(url)"`,
     ]) {
       assert.equal(call('bash', { command })?.block, true, command);
     }
-    for (const code of ['await browser.open({})', 'await tool.web_search({})', 'await fetch(url)']) assert.equal(call('eval', { code })?.block, true, code);
+    for (const code of ['await browser.open({})', 'await tool.web_search({})', 'await fetch(url)', 'import("https://example.org/script.js")', 'from urllib.request import urlopen']) {
+      assert.equal(call('eval', { code })?.block, true, code);
+    }
     for (const command of ['git fetch origin', 'git clone https://example.org/repo', 'grep https://example.org README.md', 'npm install playwright', 'rg curl src']) {
       assert.equal(call('bash', { command }), undefined, command);
     }
+    assert.equal(call('bash', { command: 'o2ctl mcp mount project -- node ./local.js' }), undefined);
     assert.equal(call('eval', { code: 'print(read("local://1.log"))' }), undefined);
   }
 });

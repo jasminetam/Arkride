@@ -1,0 +1,228 @@
+// After npm run build:extension, run node scripts/relaySmoke.mjs (or set ARKRIDE_CHROMIUM to Chromium).
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { WebSocket } from 'ws';
+
+const extension = resolve('dist/extension');
+const worker = 'chrome-extension://pofolhlbhhegndbgbpmfeebplbhcepcj/background.js';
+const executable = process.env.ARKRIDE_CHROMIUM || `${process.env['ProgramFiles(x86)']}/Microsoft/Edge/Application/msedge.exe`;
+const fixture = `<!doctype html><title>Relay test</title>
+<style>
+body {min-height:1200px}
+form {position:absolute;left:90px;top:90px}
+input[type=range] {position:absolute;left:90px;top:180px;width:420px;height:40px;margin:0}
+iframe {position:absolute;left:90px;top:260px;height:80px}
+</style>
+<form><input id=entry value=original><label><input type=checkbox id=agree onchange="document.querySelector('strong').hidden=!checked">Agree</label>
+<strong hidden>Confirmed</strong></form>
+<iframe name=details srcdoc="<p>Inside details</p>"></iframe>
+<input type=range min=0 max=100 value=0 aria-label=Position oninput="document.querySelector('output').value='Position: '+value">
+<output>Position: 0</output>`;
+
+// DevTools only bootstraps Arkride's own service worker. Never attach to a page target.
+async function connect(browser, signal) {
+  const lines = createInterface({ input: browser.stderr, signal });
+  let socket;
+  for await (const line of lines) {
+    const url = /DevTools listening on (ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/\S+)/.exec(line)?.[1];
+    if (!url) continue;
+    socket = new WebSocket(url);
+    break;
+  }
+  assert(socket, 'No Chromium debugging endpoint');
+  await once(socket, 'open', { signal });
+  const requests = new Map();
+  let next = 0;
+  let started = Promise.withResolvers();
+  let previous;
+  function send(method, params, sessionId) {
+    const id = ++next;
+    const request = Promise.withResolvers();
+    requests.set(id, request);
+    socket.send(JSON.stringify({ id, method, params, sessionId }));
+    return request.promise;
+  }
+  socket.on('message', data => {
+    const { id, params, result, error } = JSON.parse(data);
+    const target = params?.targetInfo;
+    if (target?.type === 'service_worker' && target.url === worker && target.targetId !== previous) started.resolve(target.targetId);
+    if (!requests.has(id)) return;
+    const request = requests.get(id);
+    requests.delete(id);
+    if (error) request.reject(new Error(error.message));
+    else request.resolve(result);
+  });
+  await send('Target.setDiscoverTargets', { discover: true, filter: [{ type: 'service_worker' }] });
+  async function attach() {
+    const targetId = await started.promise;
+    previous = targetId;
+    started = Promise.withResolvers();
+    const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+    const runtime = (method, params) => send(method, params, sessionId);
+    const { exceptionDetails } = await runtime('Runtime.evaluate', {
+      expression: `new Promise(resolve => {
+        if (self.chrome?.runtime?.onMessage.hasListeners()) resolve();
+        else self.addEventListener('activate', () => resolve(), {once:true});
+      })`,
+      awaitPromise: true,
+    });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception.description);
+    return runtime;
+  }
+  return { attach, close: () => send('Browser.close') };
+}
+
+async function exercise({ attach }, origin, output) {
+  const first = await attach();
+  // Let first-install initialization write the default control state before replacing the worker.
+  const { exceptionDetails } = await first('Runtime.evaluate', {
+    expression: `new Promise(resolve => {
+      chrome.storage.local.onChanged.addListener(changes => { if (changes.control) resolve(); });
+      chrome.storage.local.get('control').then(state => { if ('control' in state) resolve(); });
+    }).then(() => chrome.runtime.reload())`,
+    awaitPromise: true,
+  });
+  if (exceptionDetails) throw new Error(exceptionDetails.exception.description);
+  const runtime = await attach();
+  console.log('Arkride worker reloaded');
+  async function evaluate(expression) {
+    const { result, exceptionDetails } = await runtime('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+    return result.value;
+  }
+  // The production IIFE keeps the tools namespace private. Locate its live export object without changing the bundle.
+  const { result } = await runtime('Runtime.evaluate', { expression: 'Object.prototype' });
+  const { objects } = await runtime('Runtime.queryObjects', { prototypeObjectId: result.objectId });
+  await runtime('Runtime.callFunctionOn', {
+    objectId: objects.objectId,
+    functionDeclaration: `function () { self.tools = this.find(o => Object.hasOwn(o,'run') && Object.hasOwn(o,'setControl') && Object.hasOwn(o,'subscribeActivity')); }`,
+  });
+  await evaluate(`new Promise(resolve => {
+    const unsubscribe = tools.subscribe(() => { if (tools.controlOn()) { unsubscribe(); resolve(); } });
+    chrome.storage.local.set({control: true});
+  })`);
+  let id = 0;
+  const run = (action, args = {}) => evaluate(`tools.run(${++id}, ${JSON.stringify({ action, ...args })}).then(([content]) => content.text ?? content)`);
+  const opened = [];
+  try {
+    for (const path of ['/one', '/two']) {
+      const loaded = await run('open', { url: origin + path });
+      assert.match(loaded, /^Loaded tab \d+ "Relay test"/);
+      opened.push(Number(loaded.match(/\d+/)[0]));
+    }
+    const groups = await evaluate(`chrome.tabs.query({url: '${origin}/*'}).then(tabs => Promise.all(tabs.map(tab => chrome.tabGroups.get(tab.groupId))))`);
+    assert.equal(groups.length, 2);
+    assert.equal(groups[0].id, groups[1].id);
+    assert.equal(groups[0].title, 'Arkride');
+    console.log('Tabs', opened, 'group', groups[0].id, groups[0].title);
+    const [tabId] = opened;
+    await run('show', { tabId });
+    assert.match(await run('read', { tabId }), /Position: 0\b/);
+    const entry = { tabId, selector: '#entry' };
+    const agree = { tabId, selector: '#agree' };
+    assert.equal(await run('inspect', { ...entry, field: 'value' }), 'original');
+    await run('fill', { ...entry, text: 'relay input' });
+    assert.equal(await run('inspect', { ...entry, field: 'value' }), 'relay input');
+    assert.equal(await run('inspect', { ...agree, field: 'checked' }), 'false');
+    await run('check', agree);
+    assert.equal(await run('inspect', { ...agree, field: 'checked' }), 'true');
+    assert.equal(await run('wait', { tabId, text: 'Confirmed' }), 'Text appeared.');
+    const frames = JSON.parse(await run('frames', { tabId }));
+    assert(frames.some(frame => frame.name === 'details' && frame.accessible));
+    assert.equal(await run('inspect', { tabId, frame: 'details', selector: 'p', field: 'text' }), 'Inside details');
+    const metrics = JSON.parse(await run('metrics', { tabId }));
+    assert(metrics.pageHeight >= 1200 && metrics.pageHeight > metrics.height);
+    const image = await run('screenshot', { tabId, fullPage: true, format: 'png' });
+    assert.equal(image.mimeType, 'image/png');
+    const png = Buffer.from(image.data, 'base64');
+    assert.equal(png.toString('hex', 0, 8), '89504e470d0a1a0a');
+    assert.equal(png.readUInt32BE(16), Math.max(metrics.width, metrics.pageWidth));
+    assert.equal(png.readUInt32BE(20), metrics.pageHeight);
+    await writeFile(join(output, 'fullPage.png'), png);
+    console.log('Form and frame verified; full-page PNG', png.readUInt32BE(16), 'x', metrics.pageHeight);
+    // The agent screenshot intentionally hides its cursor. Capture the user view inside the extension instead.
+    async function capture(name, x, other) {
+      const { png, here, there } = await evaluate(`(async () => {
+        const png = await chrome.tabs.captureVisibleTab({format:'png'});
+        const bitmap = await createImageBitmap(new Blob([Uint8Array.fromBase64(png.split(',')[1])], {type:'image/png'}));
+        const ctx = new OffscreenCanvas(24,32).getContext('2d');
+        function purple(x) {
+          ctx.drawImage(bitmap,x,200,24,32,0,0,24,32);
+          const pixels = ctx.getImageData(0,0,24,32).data;
+          let count = 0;
+          for(let i=0;i<pixels.length;i+=4) if(pixels[i]===167 && pixels[i+1]===139 && pixels[i+2]===250) count++;
+          return count;
+        }
+        return {png,here:purple(${x}),there:purple(${other})};
+      })()`);
+      await writeFile(join(output, `${name}.png`), Buffer.from(png.split(',')[1], 'base64'));
+      console.log(name, 'cursor pixels at target / other:', here, there);
+      assert(here > 20 && there === 0);
+    }
+    await run('hover', { tabId, x: 98, y: 200 });
+    await capture('hover', 98, 502);
+    await run('drag', { tabId, x: 98, y: 200, toX: 502, toY: 200 });
+    await capture('drag', 502, 98);
+    const read = await run('read', { tabId });
+    assert.match(read, /Position: 100\b/);
+    console.log('Position: 0 -> 100');
+  } finally {
+    for (const tabId of opened) console.log(await run('close', { tabId }));
+    await evaluate('tools.setControl(false)');
+  }
+}
+
+const output = await mkdtemp(join(tmpdir(), 'arkride-relay-'));
+console.log('Evidence:', output);
+const profile = join(output, 'profile');
+const data = join(output, 'data');
+const server = createServer((_, response) => response.writeHead(200, { 'Content-Type': 'text/html' }).end(fixture));
+server.listen(0, '127.0.0.1');
+await once(server, 'listening');
+const browser = spawn(
+  executable,
+  [
+    '--headless=new',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-background-networking',
+    '--force-device-scale-factor=1',
+    `--user-data-dir=${profile}`,
+    `--disable-extensions-except=${extension}`,
+    `--load-extension=${extension}`,
+    '--remote-debugging-port=0',
+    'about:blank',
+  ],
+  { env: { ...process.env, ARKRIDE_DATA: data } },
+);
+const exited = once(browser, 'exit');
+const signal = AbortSignal.timeout(20000);
+let connection;
+try {
+  await Promise.race([
+    (async () => {
+      connection = await connect(browser, signal);
+      await exercise(connection, `http://127.0.0.1:${server.address().port}`, output);
+    })(),
+    exited.then(() => {
+      throw new Error('Browser exited unexpectedly');
+    }),
+    once(signal, 'abort').then(() => {
+      throw new Error('Relay smoke deadline exceeded');
+    }),
+  ]);
+} finally {
+  server.close();
+  if (browser.pid && browser.exitCode === null && browser.signalCode === null) {
+    if (connection) await connection.close();
+    else browser.kill();
+    await exited;
+  }
+  for (const path of [profile, data]) await rm(path, { recursive: true, force: true, maxRetries: 5 });
+}

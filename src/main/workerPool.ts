@@ -30,25 +30,38 @@ function omittedTools(agent) {
 
 function webTool(name, agent) {
   if (name === 'browser_tab') return !${browser} || agent.kind !== 'main';
-  return /(?:^|[_-])(?:browser|playwright|puppeteer|selenium|chrome|cdp|web[_-]?(?:search|fetch|browse)|fetch[_-]?url)(?:[_-]|$)/i.test(name)
+  return /(?:^|[_-])(?:browser(?:base|less)?|playwright|puppeteer|selenium|chrome|cdp|firecrawl|tavily|web[_-]?(?:search|fetch|browse|crawl|scrape)|(?:fetch|open|read)[_-]?url)(?:[_-]|$)/i.test(name)
     || /^(?:mcp[_-]+.*[_-]+)?fetch$/i.test(name);
 }
 
 // omp accepts host:port/ as a URL; without the slash file.ts:123 is a line selector.
-const webPath = /(?:^|[;\s])!?(?:https?:\/\/|(?:[\w.-]+|\[[\da-f:]+\]):\d+\/)/i;
+const webPath = /(?:^|[;\s])!?(?:(?:https?|wss?|ftp):\/\/|www\.|(?:[\w.-]+|\[[\da-f:]+\]):\d+\/)/i;
+const remote = /(?:https?|wss?|ftp):\/\/|\bwww\.|(?:\b[\w.-]{1,253}|\[[\da-f:]+\]):\d+\//i;
 
 // Catch direct clients, not arbitrary programs: a tool hook isn't a network sandbox.
-const client = /(?:^|[;&|('"\\/]|(?:sudo|command|env)\s+)\s*(?:curl|wget|httpie|invoke-webrequest|invoke-restmethod|iwr|irm)(?:\.exe)?(?=\s|['";&|)]|$)/im;
+const client = /(?:^|[;&|('"\\/]|(?:sudo|command|env)\s+)\s*(?:curl|wget2?|httpie|aria2c|nc|ncat|netcat|socat|invoke-webrequest|invoke-restmethod|iwr|irm|start-bitstransfer)(?:\.exe)?(?=\s|['";&|)]|$)/im;
 const automation = /\b(?:npx\s+|import\s+|from\s+|require\(['"]|import\(['"])(?:@?playwright|puppeteer|selenium)\b/i;
-const request = /\b(?:fetch|(?:requests|httpx|axios|https?|urllib\.request)\.(?:get|post|request|urlopen)|urlopen|browser\.open|tool\.web_search)\s*\(/i;
-const openUrl = /\b(?:open|start|xdg-open|chrome|chromium|msedge|firefox|cat|read|tool\.(?:grep|glob))\b[^\n;|]*(?:https?:\/\/|[\w.-]+:\d+\/)/i;
+const request = /\b(?:fetch|(?:requests|httpx|axios|https?|urllib\.request)\.(?:get|post|request|urlopen)|urlopen|browser\.open|tool\.web_search|WebSocket|XMLHttpRequest|socket\.create_connection)\s*\(/i;
+const transport = /\/dev\/(?:tcp|udp)\/|(?:node:|require\(['"]|from\s+['"])(?:https?|net|tls|dgram|undici)['"]|\b(?:import|from)\s+(?:socket|http\.client|urllib\.request|requests|httpx|aiohttp)\b|System\.Net\.(?:WebClient|Http|Sockets|WebRequest)/i;
+const urlCommand = /\b(?:open|start|xdg-open|chrome|chromium|msedge|firefox|cat|read|https?(?=\s)|curl|wget|certutil|bitsadmin|python[\d.]*|node|bun|deno|ruby|perl|php|pwsh|powershell|osascript|mcp[_-][\w-]+)\b/i;
+
+function remoteArgument(value) {
+  if (typeof value === 'string') return remote.test(value);
+  if (value && typeof value === 'object') {
+    for (const key in value) if (remoteArgument(value[key])) return true;
+  }
+  return false;
+}
 
 function webAccess(name, input, agent) {
   if (webTool(name, agent)) return true;
-  if (['read', 'grep', 'glob'].includes(name)) return webPath.test(input.path);
+  if (['read', 'grep', 'glob'].includes(name)) return webPath.test(input.path) || (/^mcp:\/\//i.test(input.path) && remote.test(input.path));
+  if (/^mcp[_-]/i.test(name)) return remoteArgument(input);
   const code = name === 'bash' ? input.command : name === 'eval' ? input.code : '';
   if (!code) return false;
-  if (client.test(code) || automation.test(code) || request.test(code) || openUrl.test(code)) return true;
+  if (client.test(code) || automation.test(code) || request.test(code) || transport.test(code)) return true;
+  if (/\bo2ctl\s+mcp\s+mount\b/i.test(code) && (remote.test(code) || /\b(?:playwright|puppeteer|browser|fetch|firecrawl)\b/i.test(code))) return true;
+  if (remote.test(code) && (name === 'eval' || urlCommand.test(code) || /[<>]/.test(code))) return true;
   for (const [tool] of code.matchAll(/\bmcp[_-]+[\w-]+/gi)) if (webTool(tool, agent)) return true;
   return false;
 }

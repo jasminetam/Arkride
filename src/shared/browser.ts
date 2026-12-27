@@ -33,10 +33,38 @@ export interface BrowserStatus extends BrowserAccess {
 
 export type BrowserActionRequest = 'status' | 'enable' | 'stop' | 'approve' | 'revoke' | 'select' | 'on' | 'off';
 
+export const INSPECT_FIELDS = ['text', 'html', 'value', 'attr', 'count', 'box', 'styles', 'visible', 'enabled', 'checked', 'aria', 'markdown'] as const;
+export const WAIT_STATES = ['attached', 'detached', 'visible', 'hidden'] as const;
+
 export const BROWSER_ACTIONS = [
   'list',
   'read',
+  'inspect',
+  'wait',
+  'frames',
+  'focus',
+  'check',
+  'uncheck',
+  'highlight',
+  'scrollIntoView',
+  'fill',
+  'pushState',
   'screenshot',
+  'metrics',
+  'console',
+  'errors',
+  'clearConsole',
+  'requests',
+  'clearRequests',
+  'emulate',
+  'devices',
+  'vitals',
+  'webmcpList',
+  'keyDown',
+  'keyUp',
+  'mouseDown',
+  'mouseUp',
+  'dialogInfo',
   'click',
   'hover',
   'drag',
@@ -60,6 +88,18 @@ export interface BrowserToolArgs {
   action: BrowserAction;
   tabId?: number;
   ref?: string;
+  selector?: string;
+  frame?: string;
+  field?: (typeof INSPECT_FIELDS)[number];
+  name?: string;
+  state?: (typeof WAIT_STATES)[number];
+  timeout?: number;
+  fullPage?: boolean;
+  format?: 'png' | 'jpeg';
+  quality?: number;
+  width?: number;
+  height?: number;
+  reset?: boolean;
   x?: number;
   y?: number;
   toX?: number;

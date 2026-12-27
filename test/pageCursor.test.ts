@@ -41,6 +41,7 @@ test('the pointer follows a moving ref to the viewport edge and cannot reappear 
     location: { href: 'https://example.test/' },
     document: Object.assign(new EventTarget(), {
       children: [button],
+      defaultView: { innerWidth: 320, innerHeight: 200, scrollY: 0 },
       documentElement: { scrollHeight: 200, append: () => (mounted = true) },
       elementFromPoint: () => button,
       querySelector: () => null,
@@ -48,6 +49,7 @@ test('the pointer follows a moving ref to the viewport edge and cannot reappear 
       createElementNS: (_ns: string, tag: string) => (tag === 'svg' ? arrow : { setAttribute: path.set.bind(path) }),
     }),
   };
+  Object.assign(button, { ownerDocument: globals.document });
   Object.assign(globalThis, globals);
   t.after(() => {
     for (const key of [...Object.keys(globals), 'arkridePage']) Reflect.deleteProperty(globalThis, key);

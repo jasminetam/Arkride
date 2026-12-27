@@ -192,6 +192,15 @@ const IDLE_STOP_MS = 15 * 60_000;
 const MAX_LISTED = 5;
 /** Only the orchestrator starts workers: nested ones would slip past its budget. */
 const MAX_DEPTH = 1;
+/** Disable native web clients before tools load. Keep individual MCP tool names visible to the policy hook. */
+const WEB_POLICY = {
+  browser: { enabled: false },
+  computer: { enabled: false },
+  fetch: { enabled: false },
+  web_search: { enabled: false },
+  images: { urls: { enabled: false } },
+  mcp: { evalNamespaces: false, namespaceThreshold: 0 },
+};
 /** What everything waiting for a called-off launch is rejected with. */
 const CANCELLED = new Error('Stopped before omp started');
 
@@ -800,13 +809,11 @@ export class Session {
     const providers = [...this.#providers, ...[planner, ...workers].flatMap(({ model }) => (model ? [model.slice(0, model.indexOf('/'))] : []))];
     const retry = retryOverlay((this.#host.settings.fallbackModels ?? []).map(selector), providers, this.#allowed, this.#ownChains);
     const async = workersOff ? undefined : { widgets: false };
-    // Keep eval for local work, but only the Arkride host tool may drive a browser.
-    const browser = { enabled: false };
     // Calls in a session are rarely more than five minutes apart, and a one-hour cache write costs 1.6 times a five-minute one.
     // Workers inherit this.
     writeFileSync(
       this.#overlayFile,
-      JSON.stringify({ task, async, modelRoles, providers: { cacheRetention: 'short' }, compaction, tools: { intentTracing: true }, browser, auth, advisor, ask, retry }),
+      JSON.stringify({ task, async, modelRoles, providers: { cacheRetention: 'short' }, compaction, tools: { intentTracing: true }, ...WEB_POLICY, auth, advisor, ask, retry }),
     );
   }
 
