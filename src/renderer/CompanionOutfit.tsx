@@ -1,7 +1,20 @@
 import type { Gear, Outfit } from './companionCrew.ts';
+import { FestivalArt } from './CompanionFestival.tsx';
+import { LegendaryArt } from './CompanionLegendary.tsx';
 
-function Garment({ item, costume }: { item: Gear; costume?: Gear | undefined }) {
+function Garment({ item, costume, animate = false }: { item: Gear; costume?: Gear | undefined; animate?: boolean }) {
   switch (item) {
+    case 'Bat cloak':
+    case 'Pumpkin hat':
+    case 'Holly coat':
+    case 'Santa hat':
+    case 'Brocade robe':
+    case 'Red lantern':
+      return <FestivalArt item={item} />;
+    case 'Phoenix mantle':
+    case 'Aurora veil':
+    case 'Star forge':
+      return <LegendaryArt item={item} animate={animate} />;
     case 'Star cape':
       return (
         <g stroke="#bea7ff" fill="#48349c">
@@ -143,10 +156,10 @@ function Garment({ item, costume }: { item: Gear; costume?: Gear | undefined }) 
   }
 }
 
-export function OutfitArt({ outfit }: { outfit: Outfit }) {
+export function OutfitArt({ outfit, animate }: { outfit: Outfit; animate: boolean }) {
   return (
     <g strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" pointerEvents="none">
-      {outfit.costume && <Garment item={outfit.costume} />}
+      {outfit.costume && <Garment item={outfit.costume} animate={animate} />}
       {outfit.accessory && <Garment item={outfit.accessory} costume={outfit.costume} />}
     </g>
   );

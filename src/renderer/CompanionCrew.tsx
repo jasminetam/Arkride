@@ -1,6 +1,23 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { Achievements } from './CompanionAchievements.tsx';
 import type { CompanionState } from '../shared/companion.ts';
-import { gear, habitat, newCrew, pets, progressCrew, requirement, restoreCrew, slotOf, toggleGear, type CrewRecord, type Gear, type Outfit, type Pet, type Slot } from './companionCrew.ts';
+import {
+  collectionOf,
+  gear,
+  habitat,
+  newCrew,
+  pets,
+  progressCrew,
+  requirement,
+  restoreCrew,
+  slotOf,
+  toggleGear,
+  type CrewRecord,
+  type Gear,
+  type Outfit,
+  type Pet,
+  type Slot,
+} from './companionCrew.ts';
 import { OutfitArt } from './CompanionOutfit.tsx';
 import { Icon } from './Icon.tsx';
 import './companionCrew.css';
@@ -37,7 +54,31 @@ export function useCrew(state: CompanionState): Crew {
     return newCrew(Date.now());
   });
   const [unsaved, warn] = useState(false);
-  useEffect(() => set(current => progressCrew(current, state)), [state]);
+  const [day, setDay] = useState(() => new Date().toDateString());
+  useEffect(() => {
+    let timer: number;
+    function schedule() {
+      clearTimeout(timer);
+      const now = new Date();
+      setDay(now.toDateString());
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      // Recalculate after sleep or a time-zone change even if this floating window never receives focus.
+      timer = window.setTimeout(schedule, Math.min(midnight.getTime() - now.getTime(), 3_600_000));
+    }
+    schedule();
+    document.addEventListener('visibilitychange', schedule);
+    document.addEventListener('resume', schedule);
+    window.addEventListener('pageshow', schedule);
+    window.addEventListener('focus', schedule);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', schedule);
+      document.removeEventListener('resume', schedule);
+      window.removeEventListener('pageshow', schedule);
+      window.removeEventListener('focus', schedule);
+    };
+  }, []);
+  useEffect(() => set(current => progressCrew(current, state)), [state, day]);
   useEffect(() => {
     try {
       localStorage.setItem(key, JSON.stringify(record));
@@ -77,133 +118,189 @@ function Portrait({ pet }: { pet: Pet }) {
 }
 
 export function CrewPanel({ crew, close }: { crew: Crew; close: () => void }) {
-  const [page, show] = useState('Crew');
+  const [page, show] = useState<'Crew' | 'Wardrobe' | 'Scrapbook' | 'Achievements' | { tryOn: Gear }>('Crew');
+  const preview = typeof page === 'object';
+  const lastLink = useRef<HTMLButtonElement | null>(null);
+  const awardsButton = useRef<HTMLButtonElement>(null);
+  const previous = useRef(page);
+  useLayoutEffect(() => {
+    if (page === 'Achievements' && typeof previous.current === 'object') lastLink.current?.focus();
+    if (page === 'Crew' && previous.current === 'Achievements') awardsButton.current?.focus();
+    previous.current = page;
+  }, [page]);
+  const back = preview ? 'Achievements' : 'Crew';
+  const nested = preview || page === 'Achievements';
   const { names, favourite, change, project } = crew;
   return (
-    <section className="crew-panel" aria-label="Companion crew">
+    <section
+      className="crew-panel"
+      aria-label="Companion crew"
+      onKeyDown={event => {
+        if (nested && event.key === 'Escape') {
+          event.stopPropagation();
+          show(back);
+        }
+      }}
+    >
       <header>
-        {['Crew', 'Wardrobe', 'Scrapbook'].map(label => (
-          <button type="button" key={label} aria-pressed={page === label} onClick={() => show(label)}>
-            {label}
-          </button>
-        ))}
+        {nested ? (
+          <>
+            <button key={back} type="button" autoFocus aria-label={`Back to ${back}`} onClick={() => show(back)}>
+              <Icon name="back" />
+            </button>
+            <strong>{preview ? 'Wardrobe' : 'Achievements'}</strong>
+          </>
+        ) : (
+          (['Crew', 'Wardrobe', 'Scrapbook'] as const).map(label => (
+            <button type="button" key={label} aria-pressed={page === label} onClick={() => show(label)}>
+              {label}
+            </button>
+          ))
+        )}
         <button type="button" aria-label="Close crew" onClick={close}>
           <Icon name="close" />
         </button>
       </header>
-      <div className="crew-scroll" key={page}>
-        {crew.unsaved && <p role="alert">Can’t save changes on this device.</p>}
-        {page === 'Crew' ? (
-          <>
-            <div className="crew-portraits" role="group" aria-label="Choose favourite">
-              {pets.map(pet => {
-                const label = `${names[pet]} · ${pet} ${roles[pet]}`;
+      {nested && (
+        <div className="crew-scroll" hidden={preview}>
+          <Achievements
+            crew={crew}
+            tryOn={item => {
+              lastLink.current = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null;
+              show({ tryOn: item });
+            }}
+          />
+        </div>
+      )}
+      {page !== 'Achievements' && (
+        <div className="crew-scroll" key={preview ? 'Wardrobe' : page}>
+          {crew.unsaved && <p role="alert">Can’t save changes on this device.</p>}
+          {page === 'Crew' ? (
+            <>
+              <div className="crew-portraits" role="group" aria-label="Choose favourite">
+                {pets.map(pet => {
+                  const label = `${names[pet]} · ${pet} ${roles[pet]}`;
+                  return (
+                    <button type="button" key={pet} aria-label={label} title={label} aria-pressed={pet === favourite} style={{ color: colors[pet] }} onClick={() => change({ favourite: pet })}>
+                      <Portrait pet={pet} />
+                    </button>
+                  );
+                })}
+              </div>
+              <label className="crew-name">
+                <strong>{roles[favourite]}</strong>
+                <input
+                  key={favourite}
+                  aria-label="Favourite’s name"
+                  maxLength={18}
+                  defaultValue={names[favourite]}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur();
+                  }}
+                  onBlur={event => {
+                    const input = event.currentTarget;
+                    input.value = input.value.trim() || names[favourite];
+                    if (input.value !== names[favourite]) change({ names: { ...names, [favourite]: input.value } });
+                  }}
+                />
+              </label>
+              <label className="crew-weather">
+                <input type="checkbox" checked={crew.rain} onChange={event => change({ rain: event.target.checked })} /> Rainy day
+              </label>
+              <p>{project ? habitat(project).label : 'Open a project for its habitat'}</p>
+              <button ref={awardsButton} className="crew-awards" type="button" onClick={() => show('Achievements')}>
+                <Icon name="skill" /> Achievements{' '}
+                <span>
+                  {crew.earned.length}/{gear.length}
+                </span>
+                <Icon name="chevron" />
+              </button>
+            </>
+          ) : preview || page === 'Wardrobe' ? (
+            <Wardrobe crew={crew} initial={preview ? page.tryOn : undefined} />
+          ) : (
+            <>
+              <p>{crew.groupUnlocked ? 'Rare group routine unlocked' : 'Five workers unlock a group routine'}</p>
+              <strong>Souvenirs · {crew.souvenirs.length}</strong>
+              {!crew.souvenirs.length && <p>Finish a task to collect a souvenir from its project.</p>}
+              {crew.souvenirs.map(id => {
+                const place = habitat(id);
                 return (
-                  <button type="button" key={pet} aria-label={label} title={label} aria-pressed={pet === favourite} style={{ color: colors[pet] }} onClick={() => change({ favourite: pet })}>
-                    <Portrait pet={pet} />
-                  </button>
+                  <p key={id}>
+                    <span style={{ color: place.color }}>{place.souvenir}</span> · {place.label}
+                  </p>
                 );
               })}
-            </div>
-            <label className="crew-name">
-              <strong>{roles[favourite]}</strong>
-              <input
-                key={favourite}
-                aria-label="Favourite’s name"
-                maxLength={18}
-                defaultValue={names[favourite]}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur();
-                }}
-                onBlur={event => {
-                  const input = event.currentTarget;
-                  input.value = input.value.trim() || names[favourite];
-                  if (input.value !== names[favourite]) change({ names: { ...names, [favourite]: input.value } });
-                }}
-              />
-            </label>
-            <label className="crew-weather">
-              <input type="checkbox" checked={crew.rain} onChange={event => change({ rain: event.target.checked })} /> Rainy day
-            </label>
-            <p>{project ? habitat(project).label : 'Open a project for its habitat'}</p>
-          </>
-        ) : page === 'Wardrobe' ? (
-          <Wardrobe crew={crew} />
-        ) : (
-          <>
-            <p>{crew.groupUnlocked ? 'Rare group routine unlocked' : 'Five workers unlock a group routine'}</p>
-            <strong>Souvenirs · {crew.souvenirs.length}</strong>
-            {!crew.souvenirs.length && <p>Finish a task to collect a souvenir from its project.</p>}
-            {crew.souvenirs.map(id => {
-              const place = habitat(id);
-              return (
-                <p key={id}>
-                  <span style={{ color: place.color }}>{place.souvenir}</span> · {place.label}
-                </p>
-              );
-            })}
-            <strong>Recent moments</strong>
-            {!crew.scrapbook.length && <p>Milestones will appear here.</p>}
-            {crew.scrapbook.map(event => (
-              <div className="crew-entry" key={event.id}>
-                {memories[event.kind]}
-                <small>{new Date(event.at).toLocaleDateString()}</small>
-                {event.project && <p>{habitat(event.project).label}</p>}
-              </div>
-            ))}
-          </>
-        )}
-      </div>
+              <strong>Recent moments</strong>
+              {!crew.scrapbook.length && <p>Milestones will appear here.</p>}
+              {crew.scrapbook.map(event => (
+                <div className="crew-entry" key={event.id}>
+                  {memories[event.kind]}
+                  <small>{new Date(event.at).toLocaleDateString()}</small>
+                  {event.project && <p>{habitat(event.project).label}</p>}
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+      )}
     </section>
   );
 }
 
-const choices = {
-  costume: gear.filter(item => slotOf(item) === 'costume'),
-  accessory: gear.filter(item => slotOf(item) === 'accessory'),
-};
+function groupOf(item: Gear) {
+  const collection = collectionOf(item);
+  return collection === 'Classic' || collection === 'Legendary' ? collection : 'Seasonal';
+}
 
-function Wardrobe({ crew }: { crew: Crew }) {
+const groups = ['Classic', 'Seasonal', 'Legendary'] as const;
+const choices = Object.groupBy(gear, item => `${slotOf(item)}:${groupOf(item)}`);
+
+function Wardrobe({ crew, initial }: { crew: Crew; initial?: Gear }) {
   const { favourite, names, earned } = crew;
   const outfit = crew.outfits[favourite] ?? {};
-  const [slot, setSlot] = useState<Slot>('costume');
-  const [item, select] = useState<Gear | undefined>(outfit.costume ?? 'Star cape');
-  const wearing = !!item && outfit[slot] === item;
-  const locked = !!item && !earned.includes(item);
+  const [item, select] = useState<Gear>(initial ?? outfit.costume ?? 'Star cape');
+  const grid = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    grid.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [item]);
+  const [removed, setRemoved] = useState(false);
+  const slot = slotOf(item);
+  const group = groupOf(item);
+  function browse(nextSlot: Slot, nextGroup: typeof group) {
+    const worn = outfit[nextSlot];
+    const options = choices[`${nextSlot}:${nextGroup}`]!;
+    select(worn && options.includes(worn) ? worn : options[0]!);
+    setRemoved(false);
+  }
+  const wearing = outfit[slot] === item;
+  const locked = !earned.includes(item);
   return (
     <>
       <div className="wardrobe-slots" role="group" aria-label="Outfit slot">
         {(['costume', 'accessory'] as const).map(category => (
-          <button
-            key={category}
-            type="button"
-            aria-pressed={slot === category}
-            onClick={() => {
-              setSlot(category);
-              select(outfit[category] ?? choices[category][0]);
-            }}
-          >
+          <button key={category} type="button" aria-pressed={slot === category} onClick={() => browse(category, category === 'accessory' && group === 'Legendary' ? 'Classic' : group)}>
             {category === 'costume' ? 'Costumes' : 'Accessories'}
           </button>
         ))}
       </div>
       <div className="wardrobe-preview">
-        <Preview pet={favourite} outfit={item && !wearing ? { ...outfit, [slot]: item } : outfit} />
+        <Preview animate pet={favourite} outfit={!removed && !wearing ? { ...outfit, [slot]: item } : outfit} />
         <div className="wardrobe-caption">
           <div aria-live="polite">
             <p className="ellipsis">
-              {names[favourite]} · {wearing ? 'Wearing' : 'Preview'}
+              {group === 'Seasonal' ? collectionOf(item) : names[favourite]} · {wearing ? 'Wearing' : 'Preview'}
             </p>
-            <strong>{item ?? 'Nothing worn'}</strong>
+            <strong>{removed ? 'Nothing worn' : item}</strong>
           </div>
-          {item && (
+          {!removed && (
             <button
               type="button"
               className="wardrobe-action"
               disabled={locked}
               onClick={() => {
                 crew.change({ outfits: toggleGear(crew, item) });
-                if (wearing) select(undefined);
+                if (wearing) setRemoved(true);
               }}
             >
               {locked ? `Locked · ${requirement(item, crew)}` : wearing ? 'Take off' : 'Wear'}
@@ -211,13 +308,31 @@ function Wardrobe({ crew }: { crew: Crew }) {
           )}
         </div>
       </div>
-      <div className="wardrobe-grid" key={slot} role="group" aria-label="Try on">
-        {choices[slot].map(choice => {
+      <div className="wardrobe-slots wardrobe-groups" role="group" aria-label="Collection">
+        {groups.map(category => (
+          <button type="button" key={category} aria-pressed={group === category} onClick={() => browse(category === 'Legendary' ? 'costume' : slot, category)}>
+            {category}
+          </button>
+        ))}
+      </div>
+      <div ref={grid} className="wardrobe-grid" key={`${slot}:${group}`} role="group" aria-label="Try on">
+        {choices[`${slot}:${group}`]!.map(choice => {
           const worn = outfit[slot] === choice;
           const available = earned.includes(choice);
           const label = available ? (worn ? `${choice} · Wearing` : choice) : `${choice} · Locked · ${requirement(choice, crew)}`;
           return (
-            <button key={choice} type="button" data-gear={choice} aria-pressed={item === choice} title={label} aria-label={label} onClick={() => select(choice)}>
+            <button
+              key={choice}
+              type="button"
+              data-gear={choice}
+              aria-pressed={!removed && item === choice}
+              title={label}
+              aria-label={label}
+              onClick={() => {
+                select(choice);
+                setRemoved(false);
+              }}
+            >
               <Preview pet={favourite} outfit={{ [slot]: choice }} />
               {worn ? (
                 <Icon name="check" />
@@ -238,7 +353,7 @@ function Wardrobe({ crew }: { crew: Crew }) {
 }
 
 /** Static resting pose; the dressing room and desktop share signatures and outfit layers. */
-function Preview({ pet, outfit }: { pet: Pet; outfit: Outfit }) {
+function Preview({ pet, outfit, animate = false }: { pet: Pet; outfit: Outfit; animate?: boolean }) {
   return (
     <svg className="wardrobe-pet" viewBox="54 16 152 126" aria-hidden="true">
       <path className="solid" d="M130 60V45" />
@@ -254,7 +369,7 @@ function Preview({ pet, outfit }: { pet: Pet; outfit: Outfit }) {
       <path className="ring" d="M84 100a46 11 0 0 0 92 0" />
       <g className="crew-art" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="#15141a">
         <Signature pet={pet} outfit={outfit} />
-        <OutfitArt outfit={outfit} />
+        <OutfitArt outfit={outfit} animate={animate} />
       </g>
       <circle className="shell" cx="88" cy="106" r="8.5" />
       <circle className="shell" cx="172" cy="106" r="8.5" />
@@ -267,6 +382,8 @@ function Signature({ pet, outfit }: { pet: Pet; outfit: Outfit }) {
   const head =
     costume !== 'Dragon suit' &&
     costume !== 'Rocket suit' &&
+    accessory !== 'Pumpkin hat' &&
+    accessory !== 'Santa hat' &&
     accessory !== 'Captain’s hat' &&
     accessory !== 'Wizard hat' &&
     accessory !== 'Flower crown' &&
@@ -364,13 +481,13 @@ function Habitat({ project, collected }: { project: string; collected: boolean }
   );
 }
 
-export function CrewArt({ crew }: { crew: Crew }) {
+export function CrewArt({ crew, animate }: { crew: Crew; animate: boolean }) {
   const outfit = crew.outfits[crew.favourite] ?? {};
   return (
     <g className="crew-art" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" fill="#15141a" pointerEvents="none">
       {crew.project && <Habitat project={crew.project} collected={crew.souvenirs.includes(crew.project)} />}
       <Signature pet={crew.favourite} outfit={outfit} />
-      <OutfitArt outfit={outfit} />
+      <OutfitArt outfit={outfit} animate={animate} />
     </g>
   );
 }

@@ -5,6 +5,7 @@ import { CompanionMenu, type DesktopMode } from './CompanionMenu.tsx';
 import { CompanionPrompt } from './CompanionPrompt.tsx';
 import { returnBriefing } from './companionBriefing.ts';
 import { useCrew, CrewPanel, CrewArt, type Crew } from './CompanionCrew.tsx';
+import { collectionOf } from './companionCrew.ts';
 import { Workshop } from './CompanionWorkshop.tsx';
 import { PetLife } from './CompanionLife.tsx';
 import { Icon, StatusGlyph } from './Icon.tsx';
@@ -661,6 +662,9 @@ function Creature({ scene, drones, fixed, state, crew, dragging = false }: { sce
   usePlayer(svg, play, next);
   const on = (name: string) => (play.scene === name ? 'prop on' : 'prop');
   const team = play.scene === 'multiWorker' || play.scene === 'multiSession' || play.scene === 'multiSessionWorkers';
+  const costume = crew?.outfits[crew.favourite]?.costume;
+  const asleep = play.variant.name === 'doze' || play.variant.name === 'dream' || play.variant.name === 'meditate';
+  const legendaryIdle = state?.mood === 'idle' && !dragging && !asleep && !!costume && collectionOf(costume) === 'Legendary';
   return (
     <svg ref={svg} className="stage" viewBox="0 0 260 150" aria-hidden="true" data-scene={play.scene} data-playing={play.variant.name}>
       <ellipse data-part="shadow" className="shadow" cx="130" cy="142" rx="30" ry="4.5" />
@@ -712,7 +716,7 @@ function Creature({ scene, drones, fixed, state, crew, dragging = false }: { sce
           </g>
           <ellipse data-part="mouth" className="mouth hidden" cx="130" cy="100" rx="3.5" ry="2.5" />
           <path data-part="ring" className="ring" d="M84 100a46 11 0 0 0 92 0" />
-          {!fixed && crew && <CrewArt crew={crew} />}
+          {!fixed && crew && <CrewArt crew={crew} animate={legendaryIdle} />}
         </g>
       </g>
 
@@ -919,7 +923,7 @@ function Creature({ scene, drones, fixed, state, crew, dragging = false }: { sce
       {!fixed && crew && state && (
         <>
           <Workshop state={state} crew={crew} />
-          <PetLife state={state} crew={crew} dragging={dragging} variant={play.variant.name} turn={play.turn} />
+          {!legendaryIdle && <PetLife state={state} crew={crew} dragging={dragging} variant={play.variant.name} turn={play.turn} />}
         </>
       )}
     </svg>

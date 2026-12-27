@@ -1,12 +1,92 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { habitat, newCrew, progressCrew, requirement, restoreCrew, toggleGear } from '../src/renderer/companionCrew.ts';
+import { achievement, collectionOf, gear, habitat, newCrew, progressCrew as atDate, requirement, restoreCrew, slotOf, toggleGear, type CrewRecord } from '../src/renderer/companionCrew.ts';
 import type { CompanionState, PetEvent } from '../src/shared/companion.ts';
 
 const state: CompanionState = { mood: 'running', title: 'Demo', detail: '', workers: 0, others: 0 };
+const ordinaryDay = new Date(2026, 5, 1);
+function progressCrew(record: CrewRecord, snapshot: CompanionState) {
+  return atDate(record, snapshot, ordinaryDay);
+}
 function event(at: number, kind: PetEvent['kind'], project = 'garden'): PetEvent {
   return { id: `event-${at}`, at, kind, project, workers: 0 };
 }
+
+test('holiday pairs are awarded on local date changes, and remain wearable after the window and restart', () => {
+  let crew = newCrew(7);
+  for (const [date, festival, costume, accessory] of [
+    [new Date(2026, 1, 17), 'Lunar New Year', 'Brocade robe', 'Red lantern'],
+    [new Date(2026, 9, 25), 'Halloween', 'Bat cloak', 'Pumpkin hat'],
+    [new Date(2026, 11, 26), 'Christmas', 'Holly coat', 'Santa hat'],
+  ] as const) {
+    assert.equal(achievement(costume, crew).current, 0);
+    assert.equal(achievement(accessory, crew).current, 0);
+    const holiday = atDate(crew, state, date);
+    assert.deepEqual(holiday.earned, [...crew.earned, costume, accessory]);
+    assert.equal(atDate(holiday, state, date), holiday);
+    assert.equal(collectionOf(costume), festival);
+    assert.equal(collectionOf(accessory), festival);
+    assert.equal(achievement(costume, holiday).current, 1);
+    assert.equal(achievement(accessory, holiday).goal, 1);
+    holiday.outfits = toggleGear(holiday, costume);
+    holiday.outfits = toggleGear(holiday, accessory);
+    crew = restoreCrew(JSON.parse(JSON.stringify(holiday)), new Date(2027, 0, 1).getTime());
+    assert.equal(atDate(crew, state, new Date(2027, 0, 1)), crew);
+    assert.deepEqual(crew.outfits.orange, { costume, accessory });
+    assert.deepEqual(crew.earned, holiday.earned);
+  }
+});
+
+test('legendary milestones count distinct fixes and projects, not repeated events or tasks', () => {
+  const bugs = Array.from({ length: 25 }, (_, i) => event(i, 'bug'));
+  const projects = Array.from({ length: 7 }, (_, i) => event(30 + i, 'complete', `project-${i}`));
+  const below = progressCrew(newCrew(0), { ...state, petEvents: [...bugs.slice(0, 24), bugs[23], ...projects.slice(0, 6), event(39, 'complete', 'project-0')] });
+  assert.equal(below.earned.includes('Phoenix mantle'), false);
+  assert.equal(below.earned.includes('Aurora veil'), false);
+  assert.equal(achievement('Phoenix mantle', below).current, 24);
+  assert.equal(achievement('Aurora veil', below).current, 6);
+  const snapshot = { ...state, petEvents: [event(40, 'bug'), event(41, 'complete', 'project-6')] };
+  const unlocked = progressCrew(below, snapshot);
+  assert.equal(progressCrew(unlocked, snapshot), unlocked);
+  for (const [costume, goal] of [
+    ['Phoenix mantle', 25],
+    ['Aurora veil', 7],
+  ] as const) {
+    assert.ok(unlocked.earned.includes(costume));
+    assert.equal(collectionOf(costume), 'Legendary');
+    assert.equal(slotOf(costume), 'costume');
+    assert.equal(achievement(costume, unlocked).goal, goal);
+    assert.equal(achievement(costume, unlocked).current, goal);
+  }
+});
+
+test('Star forge checks three independent goals, including when the final condition is a live worker count', () => {
+  const projects = ['a', 'b', 'c'].map((name, i) => event(i, 'complete', name));
+  const first = progressCrew(newCrew(0), { ...state, petEvents: projects });
+  assert.equal(achievement('Star forge', first).current, 1);
+  const second = progressCrew(first, { ...state, petEvents: [event(4, 'release'), event(5, 'release')] });
+  assert.equal(achievement('Star forge', second).current, 2);
+  assert.match(achievement('Star forge', second).hint, /Captain/);
+  assert.equal(second.earned.includes('Star forge'), false);
+  const final = progressCrew(second, { ...state, workers: 5 });
+  assert.equal(achievement('Star forge', final).current, 3);
+  assert.equal(slotOf('Star forge'), 'costume');
+  assert.ok(final.earned.includes('Star forge'));
+  assert.equal(progressCrew(final, { ...state, workers: 5 }), final);
+});
+
+test('restoring pre-collection progress backfills legendary unlocks but does not infer holiday attendance', () => {
+  const saved = { ...newCrew(5), earned: ['Rocket suit', 'Captain’s hat'], souvenirs: Array.from({ length: 7 }, (_, i) => `s${i}`), bugs: Array.from({ length: 25 }, (_, i) => `b${i}`) };
+  const restored = restoreCrew(saved, new Date(2026, 11, 25).getTime());
+  assert.equal(restored.earned.includes('Santa hat'), false);
+  assert.equal(restored.earned.includes('Holly coat'), false);
+  for (const item of gear) {
+    const { current, goal } = achievement(item, restored);
+    assert.equal(current === goal, restored.earned.includes(item), item);
+    if (collectionOf(item) === 'Legendary') assert.ok(restored.earned.includes(item));
+  }
+  assert.deepEqual(restoreCrew(restored, 0), restored);
+});
 
 test('only successful milestones unlock gear; replay does not replace a chosen item', () => {
   const initial = newCrew(100);

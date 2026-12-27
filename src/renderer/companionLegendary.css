@@ -1,0 +1,86 @@
+@media (prefers-reduced-motion: no-preference) {
+  .legendary-idle .phoenix-wing {
+    transform-origin: 104px 110px;
+    animation: phoenix-lift 2.8s ease-in-out infinite;
+  }
+  .legendary-idle .phoenix-ember {
+    animation: phoenix-rise 2.8s ease-out infinite;
+  }
+  .legendary-idle .phoenix-ember:last-child {
+    animation-delay: -1.4s;
+  }
+  .legendary-idle .aurora-ribbon {
+    transform-origin: 130px 110px;
+    animation: aurora-flow 4s ease-in-out infinite alternate;
+  }
+  .legendary-idle path.aurora-ribbon {
+    animation-delay: -2s;
+  }
+  .legendary-idle .aurora-snow {
+    animation: aurora-fall 4s ease-in-out infinite;
+  }
+  .legendary-idle circle.aurora-snow {
+    animation-delay: -2s;
+  }
+  .legendary-idle .forge-gear {
+    transform-origin: 130px 117px;
+    animation: forge-spin 4s linear infinite;
+  }
+  .legendary-idle .forge-orbit,
+  .legendary-idle .forge-star {
+    animation: forge-spin 8s linear infinite;
+  }
+  /* Counter-rotate within the flattened orbit so the stars keep their shape. */
+  .legendary-idle .forge-star {
+    animation-direction: reverse;
+  }
+}
+
+@keyframes phoenix-lift {
+  42% {
+    transform: rotate(15deg);
+  }
+  78% {
+    transform: rotate(-3deg);
+  }
+}
+@keyframes phoenix-rise {
+  0% {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+  35% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-24px);
+    opacity: 0;
+  }
+}
+@keyframes aurora-flow {
+  from {
+    transform: skewY(-6deg) scaleX(0.94);
+  }
+  to {
+    transform: skewY(6deg);
+  }
+}
+@keyframes aurora-fall {
+  0% {
+    transform: translateY(-13px);
+    opacity: 0;
+  }
+  45% {
+    transform: translate(6px, 4px);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-3px, 32px);
+    opacity: 0;
+  }
+}
+@keyframes forge-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}

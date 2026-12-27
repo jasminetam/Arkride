@@ -64,9 +64,19 @@ After at least a minute away from the Arkride window, returning to it briefly sh
 
 **My crew.** Right-click and choose **My crew**. Pick the orange organizer, mint perfectionist, gold fireball, purple bookworm or blue engineer as your favourite. Edit its name and press Enter. Choose **Rainy day** for rain gear; Arkride doesn’t check your location or the weather. While idle, watch for fishing, card games, a pillow fort, a tiny laptop, cursor chasing and shared naps. Local time brings midnight snacks, Halloween costumes, Christmas gifts and a cake on the anniversary of first opening the companion.
 
-**Wardrobe.** Each pet can wear one costume and one accessory. Choose a favourite in **Crew**, then open **Wardrobe**. Select **Costumes** or **Accessories** and scroll through the pictures. Select an item to preview it on your pet. A lock tells you what to do to earn it. Choose **Wear** to replace just that slot, or select a checked item and choose **Take off**. Switch favourites to dress another pet. Each remembers its own outfit.
+**Wardrobe.** Each pet can wear one costume and one accessory. Choose a favourite in **Crew**, then open **Wardrobe**. Select **Costumes** or **Accessories** and browse **Classic**, **Seasonal** or **Legendary**. Select a picture to preview the item on your pet. Choose **Wear** to replace just that slot, or select a checked item and choose **Take off**. Switch favourites to dress another pet. Each remembers its own outfit.
+
+**Achievements.** Open **My crew → Crew → Achievements** to check all 26 items, your bug fixes and project souvenirs, and the group routine. Expand a collection for the requirements and progress of each item. Choose **Try on** to preview even a locked item without changing your outfit. The back arrow returns to your progress.
 
 The star cape and bow tie are yours to start with. Pass a test for the bee suit or finish a worker handoff for the sprout. A first commit unlocks the backpack, five workers unlock the captain’s hat and a rare group routine, a release unlocks the rocket suit and a recovery unlocks the bandage. Collect project souvenirs for the garden cloak, pilot goggles, moon suit, orbit ring and royal robe. Detected fixes earn the wizard hat, flower crown, dragon suit and eventually the golden net at 100 fixes.
+
+**Legendary costumes.** The Phoenix mantle flaps its wings and sheds embers after 25 detected fixes. Collect souvenirs from seven projects for the Aurora veil’s flowing ribbons and snow. For the Star forge’s spinning gear and orbiting stars, collect three project souvenirs, the captain’s hat and the rocket suit. These effects play in the large preview and replace the awake pet’s usual idle pastimes. They stop during work, sleep or dragging, and when reduced motion is on.
+
+**Seasonal collections.** Have the companion open during the festival, according to your computer’s local date. Both items unlock together and stay in your wardrobe all year.
+
+- **Halloween**, October 25–31: Bat cloak and Pumpkin hat.
+- **Christmas**, December 20–26: Holly coat and Santa hat.
+- **Lunar New Year**, the first 15 days of the first month of the Chinese lunar calendar: Brocade robe and Red lantern.
 
 **Workshop and keepsakes.** The workshop follows live activity, from handing out work to building, inspecting, packing and delivering it. Watch for worker handoffs, conflicts, a search detective, a test lab, a compaction suitcase, coffee on long commands, an hourglass at a rate limit and a group photo. **Scrapbook** keeps recent milestones and souvenirs from completed work, with habitats for different projects. Names, outfits and keepsakes are local to this installation. There are no streaks or penalties for being away.
 

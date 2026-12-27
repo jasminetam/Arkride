@@ -1,9 +1,30 @@
 import type { CompanionState, PetEvent } from '../shared/companion.ts';
+import { festivalAt, type Festival } from './companionFestivals.ts';
 
 export const pets = ['orange', 'mint', 'gold', 'purple', 'blue'] as const;
 export type Pet = (typeof pets)[number];
-const costumes = ['Star cape', 'Garden cloak', 'Bee suit', 'Dragon suit', 'Moon suit', 'Royal robe', 'Rocket suit'] as const;
-export const gear = [...costumes, 'Bow tie', 'Sprout', 'Wizard hat', 'Pilot goggles', 'Flower crown', 'Orbit ring', 'Backpack', 'Captain’s hat', 'Golden net', 'Bandage'] as const;
+const legendary = ['Phoenix mantle', 'Aurora veil', 'Star forge'] as const;
+const seasonal = {
+  Halloween: ['Bat cloak', 'Pumpkin hat'],
+  Christmas: ['Holly coat', 'Santa hat'],
+  'Lunar New Year': ['Brocade robe', 'Red lantern'],
+} as const satisfies Record<Festival, readonly [string, string]>;
+const pairs = Object.values(seasonal);
+const costumes = ['Star cape', 'Garden cloak', 'Bee suit', 'Dragon suit', 'Moon suit', 'Royal robe', 'Rocket suit', ...legendary, ...pairs.map(([costume]) => costume)] as const;
+export const gear = [
+  ...costumes,
+  'Bow tie',
+  'Sprout',
+  'Wizard hat',
+  'Pilot goggles',
+  'Flower crown',
+  'Orbit ring',
+  'Backpack',
+  'Captain’s hat',
+  'Golden net',
+  'Bandage',
+  ...pairs.map(([, accessory]) => accessory),
+] as const;
 export type Gear = (typeof gear)[number];
 export type Slot = 'costume' | 'accessory';
 export type Outfit = Partial<Record<Slot, Gear>>;
@@ -67,9 +88,48 @@ const clues: Record<Gear, string | [Count, number]> = {
   'Captain’s hat': '5 workers',
   'Rocket suit': 'First release',
   Bandage: 'Recovery',
+  'Phoenix mantle': ['bugs', 25],
+  'Aurora veil': ['souvenirs', 7],
+  'Star forge': 'Forge',
+  'Bat cloak': 'Halloween',
+  'Pumpkin hat': 'Halloween',
+  'Holly coat': 'Christmas',
+  'Santa hat': 'Christmas',
+  'Brocade robe': 'Lunar New Year',
+  'Red lantern': 'Lunar New Year',
 };
 
+export function collectionOf(item: Gear): 'Classic' | 'Legendary' | Festival {
+  if (legendary.some(costume => costume === item)) return 'Legendary';
+  const clue = clues[item];
+  if (typeof clue === 'string' && Object.hasOwn(seasonal, clue)) return clue as Festival;
+  return 'Classic';
+}
+
+function forgeConditions(record: CrewRecord) {
+  const missing: string[] = [];
+  if (record.souvenirs.length < 3) missing.push(`${record.souvenirs.length}/3 project souvenirs`);
+  if (!record.earned.includes('Captain’s hat')) missing.push('Captain’s hat');
+  if (!record.earned.includes('Rocket suit')) missing.push('Rocket suit');
+  return missing;
+}
+
+export function achievement(item: Gear, record: CrewRecord): { current: number; goal: number; hint: string } {
+  if (item === 'Star forge') {
+    const missing = forgeConditions(record);
+    return { current: 3 - missing.length, goal: 3, hint: missing.length ? `Still needed: ${missing.join(', ')}` : '3 project souvenirs, Captain’s hat and Rocket suit' };
+  }
+  const clue = clues[item];
+  if (typeof clue === 'string') {
+    return { current: record.earned.includes(item) ? 1 : 0, goal: 1, hint: Object.hasOwn(seasonal, clue) ? `Open during ${clue}` : clue };
+  }
+  const [count, goal] = clue;
+  const target = count === 'bugs' ? 'bug' : 'project souvenir';
+  return { current: Math.min(record[count].length, goal), goal, hint: `${count === 'bugs' ? 'Fix' : 'Collect'} ${goal} ${target}${goal === 1 ? '' : 's'}` };
+}
+
 export function requirement(item: Gear, record: CrewRecord): string {
+  if (item === 'Star forge') return `${3 - forgeConditions(record).length}/3 goals`;
   const clue = clues[item];
   if (typeof clue === 'string') return clue;
   const [count, goal] = clue;
@@ -79,6 +139,7 @@ export function requirement(item: Gear, record: CrewRecord): string {
 
 function awardCounts(record: CrewRecord) {
   let next = record;
+  if (!record.earned.includes('Star forge') && !forgeConditions(record).length) next = { ...record, earned: [...record.earned, 'Star forge'] };
   for (const item of gear) {
     const clue = clues[item];
     if (typeof clue !== 'string' && record[clue[0]].length >= clue[1] && !next.earned.includes(item)) next = { ...next, earned: [...next.earned, item] };
@@ -134,8 +195,27 @@ export function restoreCrew(value: unknown, now: number): CrewRecord {
   return restored;
 }
 
-// Event batches overlap. Retain exact IDs for the finite bug milestone even after the scrapbook rolls over.
-export function progressCrew(record: CrewRecord, state: CompanionState): CrewRecord {
+// Many state messages can arrive per second. The Chinese calendar only needs
+// consulting once per local day, including when the app stays open overnight.
+let lastDay: number | undefined;
+let festival: Festival | undefined;
+export function progressCrew(record: CrewRecord, state: CompanionState, now = new Date()): CrewRecord {
+  const day = now.getFullYear() * 10000 + (now.getMonth() + 1) * 100 + now.getDate();
+  if (day !== lastDay) {
+    festival = festivalAt(now);
+    lastDay = day;
+  }
+  if (festival) {
+    const [costume, accessory] = seasonal[festival];
+    const hasCostume = record.earned.includes(costume);
+    const hasAccessory = record.earned.includes(accessory);
+    if (!hasCostume || !hasAccessory) {
+      const earned = record.earned.slice();
+      if (!hasCostume) earned.push(costume);
+      if (!hasAccessory) earned.push(accessory);
+      record = { ...record, earned };
+    }
+  }
   const events = state.petEvents;
   const captain = !record.earned.includes('Captain’s hat') && (state.workers >= 5 || state.sessions?.some(row => row.workers >= 5));
   if (!events?.length && !captain) return record;
@@ -186,7 +266,7 @@ function progressEvents(record: CrewRecord, events: PetEvent[] | undefined, capt
     if (last && event.at < last.at) continue;
     if (!record.scrapbook.some(m => m.id === event.id) && !memories.some(m => m.id === event.id)) memories.push(event);
   }
-  if (record.bugs !== next.bugs || record.souvenirs !== next.souvenirs) next = awardCounts(next);
+  if (record.bugs !== next.bugs || record.souvenirs !== next.souvenirs || record.earned !== next.earned) next = awardCounts(next);
   return memories.length ? { ...next, scrapbook: [...memories.reverse(), ...record.scrapbook].slice(0, 32) } : next;
 }
 
