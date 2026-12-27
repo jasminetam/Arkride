@@ -54,6 +54,8 @@ Arkride also keeps working in the tray when you close the window and notifies yo
 
 Turn on **Show the desktop companion** in **Settings → omp** (off by default, desktop app only). Drag the pet to move it. Clicks around it pass through to other windows. It stays while Arkride is in the tray and goes when Arkride quits. Right-click the pet or a progress card and choose **Hide companion** to turn the setting off.
 
+![The desktop companion’s crew controls, winter village and wardrobe with the star cape selected, with demo data](screenshot-companion.png)
+
 **Open or draft.** Click the pet to open Arkride on the session it shows. Double-click or choose **Quick prompt** from its right-click menu to type a message. You can also drop up to 32 files from disk onto the pet. Check the destination, then press Enter or choose **Review in Arkride** to add the text and attachments to the unsent draft. Shift+Enter adds a line. With no session showing, the destination is the current Arkride composer. Finish setup and open a project first. Nothing sends until you send it in Arkride.
 
 **Check progress.** A question comes first, with a gentle wave. Otherwise you see work in progress, then a finish or failure since you last looked at Arkride. The most recent session wins a tie. Click the main card for the list. When workers or sessions run together, up to two more cards appear beside the pet, stacked on narrow screens. Click one to open its session details. Check verification requests, to-dos, suggestions, workers and the latest report. Choose **Draft to-do**, then **Save** to keep a task for later. Type an answer or select a choice, then **Send advice**. For approvals or secrets, choose **Open in Arkride**. Choose **Collapse** to return to the pet.
