@@ -142,6 +142,7 @@ export interface SessionInfo extends Assignment {
   projectId: string;
   title: string;
   updatedAt: number;
+  completedAt?: number;
   status: Status;
   needsInput: boolean;
   /** Any of its agents is at work, or a question waits for the user: it cannot be finalized now. */

@@ -121,6 +121,17 @@ These reactions use activity Arkride observes while the companion is on, not you
 
 ## Projects
 
+The sidebar shows shortcuts above the project list and hides empty groups. Each session appears in the first group it qualifies for below and stays listed under its project.
+
+- **Needs Input** takes priority whenever a session needs your response.
+- **Active Sessions** shows running or waiting sessions, including those where only a worker is running.
+- **Unread** shows sessions with updates you haven't read.
+- **Recently Completed** shows up to five remaining completed sessions, newest completion time first. Older sessions without a recorded completion time may not appear.
+
+Use **Collapse all projects** to fold the entire project list at once.
+
+![Session activity above the project list](images/sidebar-activity.png)
+
 The arrow beside a project in the sidebar folds or expands its sessions. A folded project still shows that one of them needs you, is working or is unread.
 
 Point at a project and click **⋯** to open its folder, archive it or remove it.
@@ -169,6 +180,8 @@ Turn on **Page control** only when the orchestrator needs to read or operate pag
 In either composer, use **+** to pin multiple tabs from different windows. The tab button follows the active tab (off by default on desktop). Remove a chip to detach it. Each message includes the attached tabs' IDs, titles and addresses. A closed tab is not redirected to another page. Workers cannot use browser tabs.
 
 While Arkride works on a page, a colored border and a bar show the current action. **Open Arkride** opens the side panel or, if the browser won’t open it, a full tab. **Stop** cancels pending browser actions and turns off **Page control** for every tab in this profile until you turn it back on. It doesn’t undo actions, stop the session or revoke workspace access.
+
+![Browser action bar with the Stop button](images/browser-stop.png)
 
 The bar can disappear during navigation and can’t appear on pages that block extensions. You can turn off **Page control** from the panel or desktop Settings instead.
 

@@ -57,6 +57,9 @@
 .sidebar-foot .settings { margin-left: auto; }
 .sidebar-foot .update { flex-basis: 100%; }
 .sidebar-foot .icon-button { width: 32px; border-color: color-mix(in oklab, var(--accent) 50%, var(--bg)); }
+.activity { margin-bottom: 8px; }
+.activity h2 { margin: 0; padding: 4px 12px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.activity small { flex: none; max-width: 36%; margin-left: auto; font-size: 11px; color: var(--muted); }
 .project { margin-bottom: 14px; }
 .quota { container-type: inline-size; flex: none; max-height: 40%; margin: 0; padding: 8px 16px 10px; overflow-y: auto; border-top: 1px solid var(--line); font-size: 12px; line-height: 18px; white-space: nowrap; }
 .quota h4 { display: flex; justify-content: space-between; gap: 6px; }

@@ -216,37 +216,39 @@ function snapshot(): AppSnapshot {
     hasWebuiKey: store.webuiKey !== '',
     webuiKeyUnreadable: store.webuiKeyUnreadable,
     finalizingProjects: [...finalizingProjects.keys()],
-    sessions: store.data.sessions.map(
-      ({ id, projectId, title, updatedAt, planner, workers, workersOff, approval, isolated, advisor, suggestions, summary, openItems, workspace, finalized, mergedInto, merge }) => {
-        const live = sessions.get(id);
-        return {
-          id,
-          projectId,
-          title,
-          updatedAt,
-          planner,
-          workers,
-          workersOff,
-          approval,
-          isolated,
-          hasCopy: !!workspace,
-          hasChanges: !!workspace && changedCopies.has(id),
-          finalized,
-          mergedInto,
-          finalizing: finalizing.has(id),
-          mergingFiles: merging.has(id),
-          inBatch: !!workspace && !!finalizingProjects.get(projectId)?.has(id),
-          mergeSources: merge?.sources,
-          advisor,
-          suggestions,
-          summary,
-          openItems,
-          status: live?.status ?? 'idle',
-          needsInput: live?.needsInput ?? false,
-          running: !!live && (live.isBusy || live.needsInput),
-        };
-      },
-    ),
+    sessions: store.data.sessions.map(record => {
+      const { id, projectId, title, updatedAt, planner, workers, workersOff, approval, isolated, advisor, suggestions, summary, openItems, workspace, finalized, mergedInto, merge } = record;
+      const live = sessions.get(id);
+      let completedAt = record.completedAt;
+      if (completedAt === undefined && record.reports?.at(-1)?.completedAt === updatedAt) completedAt = updatedAt;
+      return {
+        id,
+        projectId,
+        title,
+        updatedAt,
+        completedAt: completedAt ?? undefined,
+        planner,
+        workers,
+        workersOff,
+        approval,
+        isolated,
+        hasCopy: !!workspace,
+        hasChanges: !!workspace && changedCopies.has(id),
+        finalized,
+        mergedInto,
+        finalizing: finalizing.has(id),
+        mergingFiles: merging.has(id),
+        inBatch: !!workspace && !!finalizingProjects.get(projectId)?.has(id),
+        mergeSources: merge?.sources,
+        advisor,
+        suggestions,
+        summary,
+        openItems,
+        status: live?.status ?? 'idle',
+        needsInput: live?.needsInput ?? false,
+        running: !!live && (live.isBusy || live.needsInput),
+      };
+    }),
   };
 }
 

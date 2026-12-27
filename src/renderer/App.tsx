@@ -19,7 +19,7 @@ import { STALE_MS, workerChoices } from '../shared/workerChoices.ts';
 import { identityText, planName, PROVIDERS } from './accounts.ts';
 import { Composer } from './controls.tsx';
 import { ModelPicker } from './ModelPicker.tsx';
-import { finalizable, mergedSessions, sidebarSessions } from './sessionOrder.ts';
+import { finalizable, mergedSessions, sidebarActivity, sidebarSessions } from './sessionOrder.ts';
 import { SidebarResizer } from './SidebarResizer.tsx';
 import { Icon, StatusGlyph } from './Icon.tsx';
 import { Markdown } from './Markdown.tsx';
@@ -63,6 +63,7 @@ import {
   tileWorkers,
   togglePin,
   addProject,
+  collapseProjects,
   toggleFold,
   toggleSidebar,
   STATUS_LABEL,
@@ -476,7 +477,9 @@ function Sidebar({ onLeave }: { onLeave?: () => void }) {
   const workerId = useStore(state => state.workerId);
   const unread = useStore(state => state.unread);
   const folded = useStore(state => state.folded);
+  const scroll = useRef<HTMLDivElement>(null);
   const { byProject, roots, children, greyed } = sidebarSessions(app.sessions);
+  const activity = sidebarActivity(app.sessions, unread);
   const merged = mergedSessions(app.sessions);
 
   const choose = (id: string) => {
@@ -517,6 +520,34 @@ function Sidebar({ onLeave }: { onLeave?: () => void }) {
       <span className="status unread-dot" role="img" aria-label="Unread" title="Unread" />
     ) : (
       <SessionGlyph entry={entry} merged={merged.get(entry.id)} />
+    );
+  };
+  const activitySection = (label: string, entries: SessionInfo[]) => {
+    if (!entries.length) return null;
+    return (
+      <section className="activity" aria-label={label}>
+        <h2>{label}</h2>
+        {entries.map(entry => {
+          const project = app.projects.find(project => project.id === entry.projectId)!.name;
+          const title = entry.title || 'New session';
+          return (
+            <div key={entry.id} className="session-row" data-selected={entry.id === sessionId}>
+              <button
+                title={`${title} — ${project}`}
+                aria-current={entry.id === sessionId}
+                onClick={() => {
+                  void openSession(entry.id, false, false);
+                  onLeave?.();
+                }}
+              >
+                {mark(entry)}
+                <span className="ellipsis">{title}</span>
+                <small className="ellipsis">{project}</small>
+              </button>
+            </div>
+          );
+        })}
+      </section>
     );
   };
   /** What a folded project or group must not hide. */
@@ -597,7 +628,11 @@ function Sidebar({ onLeave }: { onLeave?: () => void }) {
   };
   return (
     <nav className="sidebar" aria-label="Projects">
-      <div className="sidebar-scroll">
+      <div className="sidebar-scroll" ref={scroll}>
+        {activitySection('Active Sessions', activity.active)}
+        {activitySection('Needs Input', activity.needsInput)}
+        {activitySection('Unread', activity.unread)}
+        {activitySection('Recently Completed', activity.completed)}
         {app.projects.map(project => {
           const entries = byProject.get(project.id) ?? [];
           const open = !folded.includes(project.id);
@@ -648,6 +683,18 @@ function Sidebar({ onLeave }: { onLeave?: () => void }) {
       <div className="sidebar-foot">
         <UpdateButton />
         <AddProject sidebar onLeave={onLeave} />
+        <button
+          className="icon-button"
+          aria-label="Collapse all projects"
+          title="Collapse all projects"
+          disabled={!app.projects.some(project => byProject.has(project.id) && !folded.includes(project.id))}
+          onClick={() => {
+            collapseProjects(byProject.keys());
+            scroll.current?.scrollTo(0, 0);
+          }}
+        >
+          <Icon name="collapse" />
+        </button>
         <button
           className="icon-button settings"
           aria-label="Settings"
