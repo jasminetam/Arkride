@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -39,6 +39,27 @@ test('a triggered rule, a prose notice and a /skill: invocation become their own
     { kind: 'rule', name: 'c', text: 'Do not C.' },
     { kind: 'skill', name: 'hello', prompt: '/skill:hello please' },
   ]);
+});
+
+test('the first patch after loading omits saved main and worker items', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'arkride-history-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const file = join(folder, 'session.jsonl');
+  const workers = join(folder, 'session');
+  await mkdir(workers);
+  const entry = { type: 'message', id: '1', parentId: null, timestamp: '2026-01-01T00:00:00Z' };
+  await writeFile(file, JSON.stringify({ ...entry, message: { role: 'user', content: 'Check' } }));
+  const init = { ...entry, type: 'session_init', agent: 'reviewer' };
+  const message = { role: 'assistant', content: [{ type: 'toolCall', id: 't', name: 'read', arguments: {} }] };
+  await writeFile(join(workers, 'reviewer.jsonl'), `${JSON.stringify(init)}\n${JSON.stringify({ ...entry, id: '2', parentId: '1', message })}`);
+
+  const { agents } = await loadHistory(file);
+  assert.deepEqual(agents[0]!.transcript.items, [{ kind: 'user', from: 'you', text: 'Check' }]);
+  assert.deepEqual(agents[1]!.transcript.items, [{ kind: 'tool', callId: 't', name: 'read', args: {}, status: 'error', output: 'Interrupted' }]);
+  for (const { transcript } of agents) {
+    transcript.notice('info', 'Resumed');
+    assert.deepEqual(transcript.takePatch(), { length: 2, items: [[1, { kind: 'notice', level: 'info', text: 'Resumed' }]] });
+  }
 });
 
 test('a reloaded session shows the rules and skills the live one did', async () => {

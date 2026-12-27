@@ -267,6 +267,12 @@ export class Transcript {
     }
   }
 
+  /** The initial snapshot includes the settled history, so only later changes need patches. */
+  finishReplay() {
+    this.settle();
+    this.#dirty.clear();
+  }
+
   /** Ends whatever an interrupted run left open. */
   settle() {
     this.#parsePartial(); // An interrupted call keeps what was seen of its arguments.

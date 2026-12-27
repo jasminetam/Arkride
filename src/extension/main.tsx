@@ -50,12 +50,14 @@ function attach() {
     if (message.ready) {
       online = true;
       document.getElementById('root')!.hidden = false;
-      bar.render(<Bar />);
+      bar.render(<Bar activity={message.activity ?? null} />);
       if (mounted) void refreshWorkspace();
       else {
         mounted = true;
         mount(root);
       }
+    } else if (online && 'activity' in message) {
+      bar.render(<Bar activity={message.activity} />);
     } else if (message.push) {
       for (const listener of listeners) listener(message.push);
     } else if (message.id) {

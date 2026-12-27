@@ -1,10 +1,26 @@
 body { display: flex; flex-direction: column; }
 #bar { flex: none; }
 #root { flex: 1; min-height: 0; overflow: auto; }
-.bar { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 3px 8px 3px 14px; border-bottom: 1px solid var(--line); font-size: 12px; }
-.bar > .ellipsis { flex: 1; }
+.bar {
+  display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px;
+  min-height: 36px; padding: 4px 8px 4px 12px; border-bottom: 1px solid var(--line); font-size: 12px;
+}
+.bar-site { display: flex; flex: 1; min-width: 0; align-items: center; gap: 6px; font-weight: 600; }
+.bar-site .icon { color: var(--muted); }
 .bar label { display: flex; flex: none; align-items: center; gap: 6px; }
 .bar input { margin: 0; }
+.bar-activity {
+  display: flex; flex: 0 0 100%; min-width: 0; align-items: center; gap: 8px;
+  margin-block: 4px; padding: 7px 8px 7px 10px; border-radius: 8px; background: var(--panel);
+  font-size: 13px; line-height: 1.4;
+}
+.bar-activity [role=status] { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.bar-activity .faint { font-size: 12px; }
+.bar-activity button {
+  padding: 4px 8px; gap: 3px; font-weight: 600; color: var(--bad);
+  background: color-mix(in oklab, var(--bad) 10%, transparent); border-color: color-mix(in oklab, var(--bad) 40%, transparent);
+}
+.bar-activity button:hover { background: color-mix(in oklab, var(--bad) 20%, transparent); }
 .pairing { display: flex; min-height: 100%; padding: 20px; }
 .pairing section {
   margin: auto; width: min(100%, 420px); padding: 28px;
