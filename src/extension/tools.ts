@@ -1,5 +1,6 @@
 import type { BrowserToolArgs, BrowserToolContent } from '../shared/browser.ts';
-import { checkPage, parseArgs } from './args.ts';
+import { browserActionLabel, type BrowserActivity } from '../shared/browserActivity.ts';
+import { checkPage, controllable, parseArgs } from './args.ts';
 import { parseKey } from './keys.ts';
 import { installPage, type PageApi, type Spot } from './page.ts';
 import { ToolQueue } from './queue.ts';
@@ -26,6 +27,71 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const text = (value: string): BrowserToolContent[] => [{ type: 'text', text: value }];
 const oneLine = (value: string | undefined) => (value ?? '').replace(/\s+/g, ' ').trim();
 
+// Activity belongs to the running job, not to requests waiting in the queue.
+const activityListeners = new Set<(activity: BrowserActivity | null) => void>();
+let working: { id: number; signal: AbortSignal; activity: BrowserActivity; tabId?: number; overlay?: boolean; timer?: number } | undefined;
+
+export const currentActivity = () => working?.activity ?? null;
+export const isWorkingOn = (tabId: number) => working?.tabId === tabId;
+
+export function subscribeActivity(listener: (activity: BrowserActivity | null) => void) {
+  activityListeners.add(listener);
+  return () => void activityListeners.delete(listener);
+}
+
+function publishActivity() {
+  for (const listener of activityListeners) listener(currentActivity());
+}
+
+function tabRemoved(tabId: number) {
+  pointed.delete(tabId);
+  if (isWorkingOn(tabId)) clearActivity();
+}
+
+function clearActivity(notify = true) {
+  if (!working) return;
+  const { tabId, timer, overlay } = working;
+  working = undefined;
+  clearTimeout(timer);
+  if (tabId !== undefined) {
+    chrome.tabs.onRemoved.removeListener(tabRemoved);
+    if (overlay) void updateOverlay(tabId, null);
+  }
+  if (notify) publishActivity();
+}
+
+/** Never wait for a busy page or a dialog just to display status. */
+async function updateOverlay(tabId: number, activity: BrowserActivity | null) {
+  const target = { tabId };
+  try {
+    if (activity) {
+      await chrome.scripting.executeScript({ target, injectImmediately: true, func: installPage });
+      if (currentActivity() !== activity || dialogs.has(tabId)) return;
+    }
+    await chrome.scripting.executeScript({ target, injectImmediately: true, func: invoke, args: ['activity', [activity?.label ?? null]] });
+  } catch {
+    // A tab can navigate or close between injections.
+  }
+}
+
+function targetActivity(signal: AbortSignal, tabId: number, tab: chrome.tabs.Tab) {
+  signal.throwIfAborted();
+  if (working?.signal !== signal) return;
+  if (working.tabId === undefined) {
+    working.tabId = tabId;
+    chrome.tabs.onRemoved.addListener(tabRemoved);
+  }
+  if (working.activity.tabId === undefined) {
+    working.activity = { tabId: publicId(tabId), label: working.activity.label };
+    publishActivity();
+    signal.throwIfAborted();
+  }
+  if (!dialogs.has(tabId) && controllable(tab.url)) {
+    working.overlay = true;
+    void updateOverlay(tabId, working.activity);
+  }
+}
+
 // The switch
 
 export const controlOn = () => on;
@@ -40,6 +106,7 @@ function apply(value: boolean) {
   on = value;
   if (!on) {
     queue.clear(OFF);
+    clearActivity();
     detachAll();
     for (const tabId of pointed) void page(tabId, 'removeCursor').catch(() => {}); // The tab may be gone.
     pointed.clear();
@@ -82,14 +149,36 @@ export async function init() {
 // The queue
 
 export function run(id: number, input: unknown): Promise<BrowserToolContent[]> {
-  return on ? queue.run(id, signal => act(parseArgs(input), signal)) : Promise.reject(new Error(OFF));
+  if (!on) return Promise.reject(new Error(OFF));
+  return queue.run(id, async signal => {
+    const args = parseArgs(input);
+    clearActivity(false);
+    const activity: BrowserActivity = { label: browserActionLabel(args) };
+    if (args.tabId !== undefined) activity.tabId = args.tabId;
+    working = { id, signal, activity };
+    publishActivity();
+    try {
+      signal.throwIfAborted();
+      return await act(args, signal);
+    } finally {
+      if (working?.signal === signal) {
+        working.timer = self.setTimeout(() => {
+          if (working?.signal === signal) clearActivity();
+        }, 2000);
+      }
+    }
+  });
 }
 
-export const cancel = (id: number) => queue.cancel(id);
+export function cancel(id: number) {
+  queue.cancel(id);
+  if (working?.id === id) clearActivity();
+}
 
 /** The desktop is gone: nobody waits for the actions any more. */
 export function stop() {
   queue.clear('Disconnected from Arkride desktop.');
+  clearActivity();
   detachAll();
 }
 
@@ -191,12 +280,17 @@ async function waitLoaded(tabId: number, ms: number, signal: AbortSignal) {
     await sleep(150);
     signal.throwIfAborted();
     const tab = await chrome.tabs.get(tabId);
-    if ((tab.status === 'complete' && !tab.pendingUrl) || Date.now() >= end) return tab;
+    signal.throwIfAborted();
+    if ((tab.status === 'complete' && !tab.pendingUrl) || Date.now() >= end) {
+      targetActivity(signal, tabId, tab);
+      return tab;
+    }
   }
 }
 
 /** Finds the place, brings the cursor there and returns it. */
-async function aim(tabId: number, { ref, x, y }: BrowserToolArgs, signal: AbortSignal): Promise<Spot> {
+async function aim(tabId: number, args: BrowserToolArgs, signal: AbortSignal): Promise<Spot> {
+  const { ref, x, y } = args;
   let spot: Spot;
   if (ref) {
     spot = await page(tabId, 'locate', ref);
@@ -207,6 +301,12 @@ async function aim(tabId: number, { ref, x, y }: BrowserToolArgs, signal: AbortS
     if (spot.x >= width || spot.y >= height) throw new Error(`${spot.label} is outside the ${width}x${height} viewport`);
   }
   signal.throwIfAborted();
+  if (ref && working?.signal === signal && (args.action === 'click' || args.action === 'hover')) {
+    working.activity = { tabId: publicId(tabId), label: browserActionLabel(args, spot.label) };
+    publishActivity();
+    signal.throwIfAborted();
+    void updateOverlay(tabId, working.activity);
+  }
   pointed.add(tabId);
   await page(tabId, 'moveCursor', spot.x, spot.y);
   signal.throwIfAborted();
@@ -220,7 +320,7 @@ async function click(tabId: number, args: BrowserToolArgs, signal: AbortSignal) 
   const spot = await aim(tabId, args, signal);
   await mouse(tabId, 'mouseMoved', spot, {}, signal);
   signal.throwIfAborted();
-  await page(tabId, 'pressCursor');
+  await page(tabId, 'pressCursor', spot.x, spot.y);
   try {
     await mouse(tabId, 'mousePressed', spot, { button: 'left', buttons: 1, clickCount: 1 }, signal);
   } finally {
@@ -282,11 +382,16 @@ const dialogNote = (tabId: number) => (dialogs.has(tabId) ? `\nThe page shows ${
 async function act(args: BrowserToolArgs, signal: AbortSignal): Promise<BrowserToolContent[]> {
   const { action } = args;
   if (action === 'list') return text(await list());
-  if (action === 'open') return loaded((await chrome.tabs.create({ url: args.url!, active: false })).id!, signal);
+  if (action === 'open') {
+    const tab = await chrome.tabs.create({ url: args.url!, active: false });
+    targetActivity(signal, tab.id!, tab);
+    return loaded(tab.id!, signal);
+  }
 
   const tabId = args.tabId === undefined ? await activeTab() : localId(args.tabId);
-  const tab = await chrome.tabs.get(tabId);
   signal.throwIfAborted();
+  const tab = await chrome.tabs.get(tabId);
+  targetActivity(signal, tabId, tab);
   if (action === 'navigate' || action === 'back' || action === 'reload' || action === 'show' || action === 'close') {
     if (tab.url?.startsWith('chrome-extension:')) throw new Error('This tab belongs to an extension. Use open, or list and another tabId.');
     if (action === 'close') {
@@ -295,6 +400,7 @@ async function act(args: BrowserToolArgs, signal: AbortSignal): Promise<BrowserT
     }
     if (action === 'show') {
       await chrome.tabs.update(tabId, { active: true });
+      signal.throwIfAborted();
       await chrome.windows.update(tab.windowId, { focused: true });
       return text(`The user now sees tab ${publicId(tabId)} ${JSON.stringify(oneLine(tab.title))}.`);
     }
@@ -328,6 +434,7 @@ async function operate(tabId: number, args: BrowserToolArgs, signal: AbortSignal
   } else {
     // First, since the browser's debugging notice changes the viewport.
     await attach(tabId, signal);
+    signal.throwIfAborted();
   }
   if (action === 'screenshot') return screenshot(tabId, signal);
 

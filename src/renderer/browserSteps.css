@@ -1,0 +1,4 @@
+.tool[data-browser] + .tool[data-browser] { margin-top: -5px; }
+.browser-step { flex: 1; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.tool[data-browser] .tool-facts { flex: none; }
+.tool[data-browser][data-status=running] .browser-step { font-weight: 600; }

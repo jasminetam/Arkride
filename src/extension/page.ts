@@ -15,8 +15,9 @@ export interface PageApi {
   /** Picks an option of a native dropdown, whose list is not part of the page. Returns what is chosen now. */
   choose(ref: string, option: string): string;
   moveCursor(x: number, y: number): Promise<void>;
-  pressCursor(): void;
+  pressCursor(x: number, y: number): void;
   showCursor(shown: boolean): void;
+  activity(label: string | null): void;
   removeCursor(): void;
   fieldValue(element: Element): string | undefined;
 }
@@ -84,7 +85,7 @@ export function installPage() {
   /** Every element in document order, open shadow roots included. */
   function* walk(root: ParentNode): Generator<Element> {
     for (const element of root.children) {
-      if (element === cursor?.host) continue;
+      if (element === layer?.host) continue;
       yield element;
       if (element.shadowRoot) yield* walk(element.shadowRoot);
       yield* walk(element);
@@ -241,6 +242,7 @@ export function installPage() {
     if (left >= right || top >= bottom) throw new Error(`${label} cannot be scrolled into view`);
     const x = (left + right) / 2;
     const y = (top + bottom) / 2;
+    avoidActivity(x, y);
     const hit = hitAt(x, y);
     if (!isInside(hit, [element, ...((element as HTMLInputElement).labels ?? [])])) {
       const cover = hit ? `<${tagOf(hit)}${hit.id ? ` id="${short(hit.id, 60)}"` : ''}> ${JSON.stringify(nameOf(hit))}` : 'something outside the page';
@@ -281,6 +283,141 @@ export function installPage() {
     return fieldValue(element)!;
   }
 
+  let layer: { host: HTMLElement; surface: HTMLElement } | undefined;
+
+  function mountLayer() {
+    if (!layer) {
+      const host = document.createElement('div');
+      host.style.cssText = 'all: initial !important; display: contents !important; pointer-events: none !important;';
+      const surface = document.createElement('div');
+      surface.popover = 'manual';
+      surface.style.cssText = 'all: initial; position: fixed; inset: 0; pointer-events: none; direction: ltr; overflow: hidden;';
+      host.attachShadow({ mode: 'closed' }).append(surface);
+      layer = { host, surface };
+      document.addEventListener('toggle', dialogChanged, true);
+    }
+    // A modal paints above every z-index and makes controls outside it inert.
+    const { host, surface } = layer;
+    let focused = document.activeElement;
+    while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+    const parent = focused?.closest('dialog:modal') ?? document.querySelector('dialog:modal') ?? document.documentElement;
+    if (host.parentElement !== parent) parent.append(host);
+    if (!surface.matches(':popover-open')) surface.showPopover();
+    surface.style.display = shown ? 'block' : 'none';
+    return surface;
+  }
+
+  function dialogChanged(event: Event) {
+    if (event.target instanceof HTMLDialogElement) mountLayer();
+  }
+
+  function releaseLayer() {
+    if (overlay || cursor) return;
+    document.removeEventListener('toggle', dialogChanged, true);
+    layer?.host.remove();
+    layer = undefined;
+  }
+
+  let overlay: { host: HTMLElement; bar: HTMLElement; action: HTMLElement } | undefined;
+  let expiry: number | undefined;
+  let shown = true;
+
+  function drawActivity(surface: HTMLElement) {
+    const host = document.createElement('div');
+    host.style.cssText = 'position: absolute; inset: 0;';
+    const root = host.attachShadow({ mode: 'closed' });
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(`
+      :host { border: 3px solid !important; border-image: linear-gradient(125deg,#83eafa,#b9a4ff 50%,#ffadd5) 1 !important; }
+      section {
+        position: absolute; top: 9px; left: 50%; transform: translateX(-50%);
+        display: flex; align-items: center; gap: 8px; width: max-content; max-width: calc(100% - 16px);
+        box-sizing: border-box; padding: 6px 7px 6px 15px; border: 1px solid #47474f; border-radius: 14px;
+        background: #1b1b20; color: #fafafa; box-shadow: 0 4px 18px #0003;
+        font: 500 13px/18px system-ui, sans-serif; white-space: nowrap; user-select: none;
+      }
+      section.bottom { top: auto; bottom: 9px; }
+      section::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%; background: linear-gradient(125deg,#83eafa,#b9a4ff,#ffadd5); }
+      div, span { overflow: hidden; text-overflow: ellipsis; }
+      div { display: flex; gap: 8px; margin-right: 6px; }
+      strong { font-weight: 600; }
+      span { color: #d3d3dd; }
+      span::before { content: "·"; margin-right: 8px; }
+      button {
+        pointer-events: auto; cursor: pointer; border: 0; border-radius: 8px; padding: 6px 11px;
+        font: 600 12px/18px system-ui, sans-serif; background: #35353e; color: white;
+      }
+      button:last-child { background: #c3293a; }
+      button:last-child::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; background: currentColor; border-radius: 1px; }
+      button:hover { filter: brightness(1.18); }
+      @media (max-width: 520px) {
+        div { display: block; margin: 0; }
+        span { display: block; font-size: 12px; }
+        span::before { content: none; }
+        section { padding-left: 9px; gap: 6px; }
+        button { padding-inline: 7px; }
+      }
+      @media (max-width: 340px) { section::before { content: none; } strong { display: none; } }
+      @media (max-height: 126px) { section { display: none; } }
+    `);
+    root.adoptedStyleSheets = [sheet];
+    const bar = document.createElement('section');
+    const status = document.createElement('div');
+    status.setAttribute('role', 'status');
+    const title = document.createElement('strong');
+    title.textContent = 'Arkride is working';
+    const action = document.createElement('span');
+    status.append(title, action);
+    bar.append(status);
+    for (const command of ['open', 'stop']) {
+      const button = document.createElement('button');
+      button.textContent = command === 'open' ? 'Open Arkride' : 'Stop';
+      // Keep the page's Tab order intact while the agent navigates fields.
+      button.tabIndex = -1;
+      button.onmousedown = event => event.preventDefault();
+      button.onclick = event => {
+        event.stopPropagation();
+        if (event.isTrusted) void chrome.runtime.sendMessage({ arkrideActivity: command });
+      };
+      bar.append(button);
+    }
+    root.append(bar);
+    surface.prepend(host);
+    return { host, bar, action };
+  }
+
+  const clearActivity = () => activity(null);
+
+  function activity(label: string | null) {
+    clearTimeout(expiry);
+    if (label === null) {
+      window.removeEventListener('pagehide', clearActivity);
+      overlay?.host.remove();
+      overlay = undefined;
+      releaseLayer();
+      return;
+    }
+    const surface = mountLayer();
+    overlay ??= drawActivity(surface);
+    overlay.action.textContent = label;
+    if (shown && position) avoidActivity(position.x, position.y);
+    // A disconnected service worker may never send the clear message.
+    window.addEventListener('pagehide', clearActivity);
+    expiry = window.setTimeout(clearActivity, 30_000);
+  }
+
+  function avoidActivity(x: number, y: number) {
+    if (!overlay) return;
+    const { left, right, top, bottom } = overlay.bar.getBoundingClientRect();
+    if (x >= left - 1 && x <= right + 1 && y >= top - 1 && y <= bottom + 1) overlay.bar.classList.toggle('bottom');
+  }
+
+  function showCursor(visible: boolean) {
+    shown = visible;
+    if (layer) mountLayer();
+    if (visible && position) avoidActivity(position.x, position.y);
+  }
+
   // The visible cursor
 
   let cursor: { host: HTMLElement; arrow: SVGElement; ring: HTMLElement } | undefined;
@@ -290,25 +427,26 @@ export function installPage() {
   const place = ({ x, y }: { x: number; y: number }) => `translate(${x}px, ${y}px)`;
 
   /** Styled through properties alone: the page's CSP and Trusted Types may forbid style elements and markup. */
-  function drawCursor() {
-    const host = document.createElement('arkride-cursor');
+  function drawCursor(surface: HTMLElement) {
+    const host = document.createElement('div');
     host.setAttribute('aria-hidden', 'true');
-    host.style.cssText = 'all: initial !important; position: fixed !important; inset: 0 !important; z-index: 2147483647 !important; pointer-events: none !important; overflow: hidden !important;';
+    host.style.cssText = 'position: absolute; inset: 0;';
     const ring = document.createElement('div');
-    ring.style.cssText = 'position: absolute; left: -18px; top: -18px; width: 36px; height: 36px; box-sizing: border-box; border: 3px solid #ff7a1a; border-radius: 50%; opacity: 0;';
+    ring.style.cssText =
+      'position: absolute; left: -23px; top: -23px; width: 46px; height: 46px; box-sizing: border-box; border: 3px solid #a78bfa; border-radius: 50%; background: #a78bfa55; box-shadow: 0 0 0 2px white, 0 1px 7px #23174499; opacity: 0;';
     const svg = 'http://www.w3.org/2000/svg';
     const arrow = document.createElementNS(svg, 'svg');
-    arrow.setAttribute('viewBox', '0 0 24 24');
-    arrow.style.cssText = 'position: absolute; left: -3px; top: -2px; width: 26px; height: 26px; overflow: visible;';
+    arrow.setAttribute('viewBox', '3 2 24 24');
+    arrow.style.cssText = 'position: absolute; left: 0; top: 0; width: 32px; height: 32px; transform-origin: 0 0; overflow: visible; filter: drop-shadow(0 1px 2px #140b36cc);';
     const path = document.createElementNS(svg, 'path');
     path.setAttribute('d', 'M3 2l0 17 4.6-4.3 3 6.8 3.2-1.4-3-6.6 6.2-.3z');
-    path.setAttribute('fill', '#ff7a1a');
-    path.setAttribute('stroke', '#0a0705');
+    path.setAttribute('fill', '#a78bfa');
+    path.setAttribute('stroke', 'white');
     path.setAttribute('stroke-width', '1.6');
     path.setAttribute('stroke-linejoin', 'round');
     arrow.append(path);
-    host.attachShadow({ mode: 'closed' }).append(ring, arrow);
-    document.documentElement.append(host);
+    host.append(ring, arrow);
+    surface.append(host);
     return { host, arrow, ring };
   }
 
@@ -316,37 +454,49 @@ export function installPage() {
     clearTimeout(fade);
     cursor?.host.remove();
     cursor = undefined;
+    releaseLayer();
   }
 
   function fadeLater() {
     clearTimeout(fade);
-    fade = window.setTimeout(async () => {
-      const fading = cursor;
-      if (!still()) await Promise.race([fading?.host.animate({ opacity: [1, 0] }, 300).finished, sleep(500)]);
-      if (cursor === fading) removeCursor();
+    fade = window.setTimeout(() => {
+      if (!cursor || still()) return removeCursor();
+      cursor.host.animate({ opacity: [1, 0] }, { duration: 300, fill: 'forwards' });
+      fade = window.setTimeout(removeCursor, 300);
     }, 3000);
   }
 
-  async function moveCursor(x: number, y: number) {
-    clearTimeout(fade);
-    if (!cursor?.host.isConnected) cursor = drawCursor();
-    const from = position ?? { x: innerWidth / 2, y: innerHeight / 2 };
+  function positionCursor(x: number, y: number) {
+    const surface = mountLayer();
+    cursor ??= drawCursor(surface);
+    if (shown) avoidActivity(x, y);
     position = { x, y };
     const { host, arrow, ring } = cursor;
-    // A fade that had begun must not take this one along.
-    for (const animation of host.getAnimations()) animation.cancel();
+    for (const element of [host, arrow, ring]) {
+      for (const animation of element.getAnimations()) animation.cancel();
+    }
     arrow.style.transform = place(position);
-    ring.style.transform = place(position);
-    // The timer covers a background tab, where animations stand still.
-    if (!still()) await Promise.race([arrow.animate({ transform: [place(from), place(position)] }, { duration: 350, easing: 'cubic-bezier(.3, 0, .2, 1)' }).finished, sleep(500)]);
+    ring.style.transform = arrow.style.transform;
     fadeLater();
+    return cursor;
   }
 
-  function pressCursor() {
-    if (!cursor || !position) return;
-    const at = place(position);
-    cursor.ring.animate(still() ? { opacity: [0.9, 0] } : { opacity: [0.9, 0], transform: [`${at} scale(.3)`, `${at} scale(1.4)`] }, 400);
-    fadeLater();
+  async function moveCursor(x: number, y: number) {
+    const from = position ?? { x: innerWidth / 2, y: innerHeight / 2 };
+    const { arrow } = positionCursor(x, y);
+    // The timer covers a background tab, where animations stand still.
+    if (!still()) await Promise.race([arrow.animate({ transform: [place(from), arrow.style.transform] }, { duration: 350, easing: 'cubic-bezier(.3, 0, .2, 1)' }).finished, sleep(500)]);
+  }
+
+  function pressCursor(x: number, y: number) {
+    const { arrow, ring } = positionCursor(x, y);
+    if (still()) {
+      ring.animate({ opacity: [1, 1, 0] }, 500);
+      return;
+    }
+    const at = arrow.style.transform;
+    arrow.animate({ transform: [at, `${at} scale(.74)`, at], easing: 'ease-in-out' }, 200);
+    ring.animate({ opacity: [1, 0.9, 0], transform: [`${at} scale(.4)`, `${at} scale(1.4)`] }, { duration: 500, easing: 'ease-out' });
   }
 
   globalThis.arkridePage = {
@@ -357,7 +507,8 @@ export function installPage() {
     choose,
     moveCursor,
     pressCursor,
-    showCursor: shown => cursor?.host.style.setProperty('display', shown ? 'block' : 'none', 'important'),
+    showCursor,
+    activity,
     removeCursor,
     fieldValue,
   };

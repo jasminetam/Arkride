@@ -13,6 +13,14 @@ declare namespace chrome {
       onMessage: Event<(message: string) => void>;
       onDisconnect: Event<() => void>;
     }
+    interface MessageSender {
+      id?: string;
+      frameId?: number;
+      tab?: tabs.Tab;
+    }
+    const id: string;
+    const onMessage: Event<(message: unknown, sender: MessageSender) => void>;
+    function sendMessage(message: object): Promise<unknown>;
     function connect(options: { name: string }): Port;
     function sendNativeMessage(host: string, message: object): Promise<import('../shared/browser.ts').Endpoint>;
     const onConnect: Event<(port: Port) => void>;
@@ -24,6 +32,7 @@ declare namespace chrome {
   }
 
   export namespace sidePanel {
+    function open(options: { tabId: number }): Promise<void>;
     function setPanelBehavior(options: { openPanelOnActionClick: boolean }): Promise<void>;
   }
   export namespace alarms {
@@ -61,7 +70,7 @@ declare namespace chrome {
     function remove(tabId: number): Promise<void>;
     const onActivated: Event<() => void>;
     const onCreated: Event<() => void>;
-    const onRemoved: Event<() => void>;
+    const onRemoved: Event<(tabId: number) => void>;
     const onUpdated: Event<() => void>;
   }
 
