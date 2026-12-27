@@ -47,4 +47,11 @@ const bridge: Bridge = {
   onPush: listener => void ipcRenderer.on('push', (_event, message: Push) => listener(message)),
 };
 
+document.addEventListener('contextmenu', event => {
+  const image = event.target;
+  if (!(image instanceof HTMLImageElement) || !image.matches('.lightbox img') || !image.complete || !image.naturalWidth) return;
+  event.preventDefault();
+  ipcRenderer.send('imageMenu', image.src, event.clientX, event.clientY);
+});
+
 contextBridge.exposeInMainWorld('arkride', bridge);

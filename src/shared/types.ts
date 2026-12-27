@@ -108,10 +108,18 @@ export interface ModelChoice {
   thinking: string;
 }
 
+/** The session's own accounts and fallbacks, shared by the planner and workers. */
+export interface SessionRouting {
+  preferredAccounts: Record<string, AccountIdentity>;
+  disabledAccounts: Record<string, string[]>;
+  fallbackModels: ModelChoice[];
+}
+
 export interface Assignment {
   planner: ModelChoice;
   /** Models the workers may run on. None leaves it to omp; with several the orchestrator picks one per task. */
   workers: ModelChoice[];
+  routing?: SessionRouting;
   approval: Approval;
   /** The orchestrator does all the work itself; `workers` is kept for when they are turned on again. */
   workersOff?: boolean;
@@ -142,6 +150,7 @@ export interface SessionInfo extends Assignment {
   projectId: string;
   title: string;
   updatedAt: number;
+  completedAt?: number;
   status: Status;
   needsInput: boolean;
   /** Any of its agents is at work, or a question waits for the user: it cannot be finalized now. */
@@ -414,6 +423,14 @@ export interface WebuiCatalog {
 }
 
 export interface AppSnapshot {
+  /** Read-only desktop status; never a source of local project or session ids. */
+  peer?: {
+    name: string;
+    projects: {
+      name: string;
+      sessions: { title: string; updatedAt: number; running: boolean; needsInput: boolean; progress?: number }[];
+    }[];
+  };
   projects: Project[];
   sessions: SessionInfo[];
   /** The projects whose sessions are being finalized together. */

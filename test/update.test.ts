@@ -3,7 +3,26 @@ import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { codeChanged, newerBuild } from '../src/main/update.ts';
+import { codeChanged, installUpdate, newerBuild } from '../src/main/update.ts';
+
+test('macOS keeps sessions running when the disk image disappears before opening', { skip: process.platform !== 'darwin' }, async t => {
+  const release = await mkdtemp(join(tmpdir(), 'arkride-update-'));
+  t.after(() => rm(release, { recursive: true, force: true }));
+  const build = { builtAt: 2, setup: join(release, 'missing.dmg') };
+  let stopped = false;
+  await assert.rejects(
+    installUpdate(
+      build,
+      'installed',
+      async () => {
+        stopped = true;
+      },
+      () => assert.fail('An installed app should not relaunch itself'),
+    ),
+    /\/usr\/bin\/open/,
+  );
+  assert.equal(stopped, false);
+});
 
 test('a stamp without folders, as a public build carries, has no update', async () => {
   const own = { builtAt: 1 };

@@ -56,6 +56,11 @@ export function parseSuggestions(reply: string): string[] {
   return blockLines(reply, SUGGESTIONS_LANG).slice(0, 3);
 }
 
+/** Send all ideas as one numbered prompt in display order. */
+export function suggestionsPrompt(ideas: readonly string[]): string {
+  return ideas.map((idea, index) => `${index + 1}. ${idea}`).join('\n');
+}
+
 /** The text of the reply's last summary block on one line, at most 240 characters. */
 export function parseSummary(reply: string): string | undefined {
   return blockLines(reply, SUMMARY_LANG).join(' ').slice(0, 240) || undefined;

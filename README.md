@@ -68,36 +68,25 @@ Open Arkride directly in your browser. The NAS serves the React interface over H
 
 **Upgrading from the streamed desktop?** Stop the old container and back up both shares first. Keep the same mounts, UID, GID and ports. The new web login and certificate replace the old desktop login and certificate. Settings and sessions stay under `/config/arkride`. If you use Open WebUI, re-enter its API key in Settings; the web service cannot decrypt Electron's saved key.
 
-Enable Docker and copy this source tree, including `.dockerignore`, to a folder **outside** the data and project shares. Create a dedicated writable projects share (default `/mnt/user/projects`, UID 99, GID 100). Reserve a private folder for appdata (default `/mnt/user/appdata/arkride`): the container takes ownership of this directory, not its existing contents. Choose **one** installation method. Never run two containers against the same appdata.
+**Prefer Docker Compose** to bind to loopback or one private IP. The Unraid template publishes on **all host interfaces**. Restrict the published port to trusted clients with a Docker-aware firewall or VPN access rules before starting. Never forward it publicly or mount the Docker socket.
 
-### Unraid template (no Compose required)
+Enable Docker and pre-create two dedicated directories: private appdata (`/config`) and writable projects (`/projects`, only files agents may edit). Neither may contain the other. The container takes ownership of the appdata directory, not its existing contents. Make sure the configured UID and GID (defaults 99 and 100) can access both. Never run two containers against the same appdata.
 
-1. Search **Apps** for Arkride and verify the repository is `ghcr.io/theo923/arkride`. If it isn't listed in Community Applications, download the [Docker template](unraid/arkride.xml) as `my-arkride.xml` into `config/plugins/dockerMan/templates-user` on the Unraid flash drive using the file manager, or copy it from the source tree:
-
-   ```sh
-   mkdir -p /boot/config/plugins/dockerMan/templates-user
-   cp -n unraid/arkride.xml /boot/config/plugins/dockerMan/templates-user/my-arkride.xml
-   ```
-
-2. Go to **Docker → Add Container → Template → arkride** under user templates. Check the port and both paths, then click **Apply**. The bridge port is published on all host interfaces. Use Compose instead to bind to one private IP. Enable **Autostart** on the Docker tab if desired.
-3. Select **WebUI** from the container menu. In the Unraid file manager, open the private appdata folder mapped to `/config` and read `arkride/setup-code`. Use it once to create an owner password (at least 14 characters). Do not publish the appdata share. Existing owners sign in with their current password.
-
-The GitHub Actions workflow publishes `ghcr.io/theo923/arkride:latest` when changes reach `main` and version tags when they are pushed. After a new image is published, use **Force Update** in Unraid to pull it.
+**Upgrading an existing installation?** Record the current host paths before replacing the configuration. Explicitly reuse both paths, including any old defaults, rather than pointing at empty example directories. Check that they are separate and contain only intended files.
 
 ### Docker Compose
 
-1. Install Docker Compose v2 (for example, via Unraid's Compose Manager plugin). In the source folder create `.env`, replacing the example IP with your NAS's private IP:
+1. Install Docker Compose v2 (for example, via Unraid's Compose Manager plugin). Copy this source tree, including `.dockerignore`, outside both mounted directories. Create `.env` there with your actual absolute paths. Both paths are required; Compose won't create missing directories.
 
    ```dotenv
-   ARKRIDE_IP=192.168.1.20
    ARKRIDE_PORT=5843
    ARKRIDE_CONFIG=/mnt/user/appdata/arkride
-   ARKRIDE_PROJECTS=/mnt/user/projects
+   ARKRIDE_PROJECTS=/mnt/user/arkride-projects
    ```
 
-   Set `ARKRIDE_UID` and `ARKRIDE_GID` if your share uses different IDs.
+   By default, `127.0.0.1` allows access from the NAS itself. For direct access from another machine, set `ARKRIDE_IP` to the NAS's private LAN or VPN address (for example, `ARKRIDE_IP=192.168.1.20`). Set `ARKRIDE_UID` and `ARKRIDE_GID` if your directories use different IDs.
 
-2. In the Unraid terminal, from that source folder:
+2. From the source folder, run `docker compose config`. Check the resolved host IP, port and both bind sources before starting. Environment variables and overrides can change these settings. Then run:
 
    ```sh
    docker compose up -d --build
@@ -112,7 +101,30 @@ The GitHub Actions workflow publishes `ghcr.io/theo923/arkride:latest` when chan
 
 To update, replace the source, preserve `.env` and run `docker compose up -d --build` again.
 
+### Unraid template (no Compose required)
+
+1. Search **Apps** for Arkride and verify the repository is `ghcr.io/theo923/arkride`. If it isn't listed in Community Applications, download the [Docker template](unraid/arkride.xml) as `my-arkride.xml` into `config/plugins/dockerMan/templates-user` on the Unraid flash drive using the file manager, or copy it from the source tree:
+
+   ```sh
+   mkdir -p /boot/config/plugins/dockerMan/templates-user
+   cp unraid/arkride.xml /boot/config/plugins/dockerMan/templates-user/my-arkride.xml
+   ```
+
+2. Go to **Docker → Add Container → Template → arkride** under user templates. Select your dedicated **Projects** directory, check **Appdata** and the port, then click **Apply**. Use Compose instead if you need a private IP binding. Enable **Autostart** on the Docker tab if desired.
+3. After checking the mounts and port below, select **WebUI** from the container menu. In the Unraid file manager, open the private appdata folder mapped to `/config` and read `arkride/setup-code`. Use it once to create an owner password (at least 14 characters). Do not publish the appdata share. Existing owners sign in with their current password.
+
+The GitHub Actions workflow publishes `ghcr.io/theo923/arkride:latest` when changes reach `main` and version tags when they are pushed. After a new image is published, use **Force Update** in Unraid to pull it.
+
 ### Browser access and backups
+
+Before signing in, check the running container. Use `id=Arkride` for the template or `id=$(docker compose ps -q arkride)` for Compose:
+
+```sh
+docker inspect --format '{{range .Mounts}}{{println .Source "->" .Destination}}{{end}}' "$id"
+docker port "$id" 5800/tcp
+```
+
+Verify the two intended mounts and the published IP and port. `0.0.0.0` or `[::]` means all interfaces for that address family. Stop the container if the mappings differ from what you intended.
 
 Open `https://192.168.1.20:5843` with your IP and port. The initial certificate is self-signed. For a trusted certificate, supply a matching PEM chain and key as `/config/arkride/server.crt` and `server.key`, readable by the configured UID, then restart. With a reverse proxy, use a dedicated HTTPS hostname, forward to HTTPS port 5800, preserve the original Host including any port and enable WebSocket upgrades for `/arkride`.
 
@@ -124,7 +136,7 @@ Select **Choose a folder** or **Add project**. Browse inside `/projects`, create
 
 Close the tab to leave work running. Each browser has its own view of the same projects, sessions and provider accounts. The Chrome/Edge extension and Orbit still require Arkride desktop.
 
-**Keep it on a trusted LAN or VPN.** Anyone with access can run commands and change mounted files. Never forward the port publicly or mount the Docker socket. Only mount projects you trust. The server and agents run as the configured non-root UID. Treat appdata as sensitive: it contains both the encrypted Open WebUI key and its encryption key.
+Anyone who can sign in can run commands and change mounted files. The server and agents run as the configured non-root UID. Treat appdata as sensitive: it contains both the encrypted Open WebUI key and its encryption key.
 
 For backups, stop the container in Unraid or with `docker compose stop`, back up both shares, then start it again. `/config` holds the login, settings, isolated copies, omp credentials and history.
 

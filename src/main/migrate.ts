@@ -1,6 +1,8 @@
 import { existsSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Assignment, ModelChoice } from '../shared/types.ts';
+import { snapshotRouting } from '../shared/sessionRouting.ts';
+import type { Assignment, ModelChoice, Settings } from '../shared/types.ts';
+import { cleanFallbacks } from './accountAccess.ts';
 
 /** The app was called Kulo. Moves its data folder to the new name, once, and returns the folder to use. */
 export function adoptDataFolder(appData: string) {
@@ -31,10 +33,17 @@ export function migrateWorkers(saved: Assignment & { worker?: ModelChoice }) {
   delete saved.worker;
 }
 
+/** Older sessions may already have local preferences and fallbacks but no disabled accounts. */
+export function migrateRouting(saved: Assignment, settings: Settings) {
+  saved.routing ??= snapshotRouting(settings);
+  saved.routing.disabledAccounts ??= structuredClone(settings.disabledAccounts ?? {});
+}
+
 /** Open WebUI is untrusted: its models never run in omp, so no saved or new choice may name one. */
-export function dropWebuiModels<T extends Pick<Assignment, 'planner' | 'workers'>>(saved: T): T {
+export function dropWebuiModels<T extends Pick<Assignment, 'planner' | 'workers' | 'routing'>>(saved: T): T {
   const isWebui = ({ model }: ModelChoice) => model.startsWith('open-webui/');
   saved.workers = saved.workers.filter(worker => !isWebui(worker));
   if (isWebui(saved.planner)) saved.planner = { model: '', thinking: '' };
+  if (saved.routing) saved.routing = { ...saved.routing, fallbackModels: cleanFallbacks(saved.routing.fallbackModels).filter(choice => !isWebui(choice)) };
   return saved;
 }

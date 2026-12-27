@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parseOpenItems, parseSuggestions, parseSummary, parseTitle, SUGGESTIONS_LANG, SUMMARY_LANG, TITLE_LANG, withoutBlocks } from '../src/shared/suggestions.ts';
+import { parseOpenItems, parseSuggestions, parseSummary, parseTitle, SUGGESTIONS_LANG, suggestionsPrompt, SUMMARY_LANG, TITLE_LANG, withoutBlocks } from '../src/shared/suggestions.ts';
 
 const block = (...lines: string[]) => `\`\`\`${SUGGESTIONS_LANG}\n${lines.join('\n')}\n\`\`\``;
 
@@ -9,6 +9,10 @@ test("the ideas are the lines of the reply's block, without their markers", () =
   assert.deepEqual(parseSuggestions(block('1. One', '2) Two')), ['One', 'Two']);
   assert.deepEqual(parseSuggestions(block('- a', '- b', '- c', '- d')), ['a', 'b', 'c']);
   assert.deepEqual(parseSuggestions('Done.\n\n- not an idea'), []);
+});
+
+test('Send all numbers ideas in display order and keeps line breaks within an idea', () => {
+  assert.equal(suggestionsPrompt(['Fix it', 'Test it\non Windows', 'Document it']), '1. Fix it\n2. Test it\non Windows\n3. Document it');
 });
 
 test('CRLF and a block left open at the end of the reply are read', () => {

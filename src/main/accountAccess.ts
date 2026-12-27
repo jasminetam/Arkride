@@ -49,16 +49,6 @@ export function withKeys(accounts: QuotaAccount[], listed: ListedAccount[]): Quo
   });
 }
 
-/** `disabled` with one account turned on or off; a provider with none off is dropped. */
-export function toggled(disabled: Settings['disabledAccounts'], provider: string, key: string, enabled: boolean) {
-  const next = { ...disabled };
-  const keys = (next[provider] ?? []).filter(other => other !== key);
-  if (!enabled) keys.push(key);
-  if (keys.length) next[provider] = keys;
-  else delete next[provider];
-  return next;
-}
-
 /** By provider with a listed account turned off, the keys a session may use. An empty list allows none. */
 export function allowedAccounts(listed: ListedAccount[], disabled: NonNullable<Settings['disabledAccounts']>) {
   const allowed: Record<string, string[]> = {};

@@ -1,5 +1,30 @@
 import type { SessionInfo } from '../shared/types.ts';
 
+export function sidebarActivity(sessions: SessionInfo[], unread: string[] = []) {
+  const unreadIds = new Set(unread);
+  const active: SessionInfo[] = [];
+  const needsInput: SessionInfo[] = [];
+  const unreadSessions: SessionInfo[] = [];
+  const completed: SessionInfo[] = [];
+  const completionTime = (entry: SessionInfo) => entry.completedAt ?? entry.updatedAt;
+  const limit = 5;
+  for (const entry of sessions) {
+    if (entry.needsInput) needsInput.push(entry);
+    else if (entry.running || entry.status === 'running' || entry.status === 'waiting') active.push(entry);
+    else if (unreadIds.has(entry.id)) unreadSessions.push(entry);
+    else if (entry.status === 'completed' || (entry.status === 'idle' && entry.completedAt !== undefined)) {
+      if (completed.length === limit && completionTime(entry) <= completionTime(completed[limit - 1])) continue;
+      completed.push(entry);
+      completed.sort((a, b) => completionTime(b) - completionTime(a));
+      if (completed.length > limit) completed.pop();
+    }
+  }
+  active.sort((a, b) => b.updatedAt - a.updatedAt);
+  needsInput.sort((a, b) => b.updatedAt - a.updatedAt);
+  unreadSessions.sort((a, b) => b.updatedAt - a.updatedAt);
+  return { active, needsInput, unread: unreadSessions, completed };
+}
+
 /** The sessions whose work is merged into the project or on its way there: those show a tick instead of the idle mark. */
 export function mergedSessions(sessions: SessionInfo[]) {
   const merged = new Map<string, 'Finalized' | 'Being merged'>();

@@ -1,3 +1,4 @@
+import { suggestionsPrompt } from './suggestions.ts';
 import type { AgentMeta, Item, OpenItem, ProgressReport, TodoPhase, UiRequest } from './types.ts';
 
 export type CompanionMood = 'idle' | 'running' | 'waiting' | 'completed' | 'failed';
@@ -25,6 +26,7 @@ export interface CompanionRow extends CompanionSummary {
   savedTodos?: string[];
   advice?: { id: string; title?: string; message?: string; options?: string[] };
   suggestions: string[];
+  canSendSuggestions?: boolean;
   report?: string;
 }
 
@@ -42,6 +44,7 @@ export interface PetEvent {
 }
 
 export type CompanionDock = 'pocket' | 'window' | 'free';
+export type CompanionSessionSize = 'small' | 'medium' | 'large';
 
 export interface CompanionDraft {
   text: string;
@@ -70,10 +73,13 @@ export interface CompanionBridge {
   open(sessionId?: string): void;
   draft(text: string, files: File[], sessionId?: string): Promise<void>;
   dock(mode: CompanionDock): void;
+  /** Null restores the pet and its live cards. */
+  sessionSize(size: CompanionSessionSize | null): void;
   /** Let the other four pets explore this display. Null calls them home. */
   roam(favourite: string | null): void;
   saveTodo(sessionId: string, text: string): Promise<void>;
   advise(sessionId: string, requestId: string, value: string): Promise<void>;
+  sendSuggestions(sessionId: string, suggestions: string[]): Promise<void>;
   editing(active: boolean): void;
   /** Turn off the companion setting. */
   hide(): void;
@@ -83,7 +89,7 @@ export interface CompanionBridge {
   hover(over: boolean): void;
 }
 
-/** Width and height of the companion window. */
+/** Width and height of the pet's anchor square. */
 export const COMPANION_SIZE = 260;
 
 /** A live session, as far as the companion needs it. */
@@ -201,6 +207,23 @@ export function companionAnswer(shown: CompanionRow, current: CompanionRow, requ
   return value;
 }
 
+/** The renderer can identify the list it saw, but only the live session supplies the prompt. */
+export function companionSuggestionsPrompt(shown: CompanionRow, current: CompanionRow, ideas: unknown) {
+  const { suggestions } = current;
+  if (
+    !shown.canSendSuggestions ||
+    !current.canSendSuggestions ||
+    shown.id !== current.id ||
+    !Array.isArray(ideas) ||
+    ideas.length !== suggestions.length ||
+    shown.suggestions.length !== suggestions.length ||
+    suggestions.some((idea, index) => idea !== shown.suggestions[index] || idea !== ideas[index])
+  ) {
+    throw new Error('Suggestions no longer available. Review the session again.');
+  }
+  return suggestionsPrompt(suggestions);
+}
+
 const TODO_LABELS = { pending: 'Pending', in_progress: 'In progress', completed: 'Done', abandoned: 'Abandoned' };
 
 function describe(session: CompanionSession, mood: Exclude<CompanionMood, 'idle'>, companions: CompanionProgress[], workerLimit: number): CompanionRow {
@@ -234,6 +257,7 @@ function describe(session: CompanionSession, mood: Exclude<CompanionMood, 'idle'
   for (const phase of session.todos ?? []) for (const task of phase.tasks) todos.push(`${TODO_LABELS[task.status]}: ${task.content}`);
   const workers = workerDetails.length;
   const state: CompanionRow = { id: session.id, mood, title: session.title || 'New session', detail: '', workers, workerDetails, verify, todos, suggestions: session.suggestions?.slice() ?? [] };
+  if ((mood === 'completed' || mood === 'failed') && !session.requests?.length && state.suggestions.length > 1) state.canSendSuggestions = true;
   if (savedTodos) state.savedTodos = savedTodos;
   if (mood === 'waiting' && session.requests) {
     const advice = adviceFor(session.requests);

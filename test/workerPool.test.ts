@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -45,6 +45,10 @@ test('with several worker models each task runs on the one the orchestrator name
   let firstDeliverySize = 0;
   let taskTools: string[] = [];
   let sonicTools: string[] = [];
+  let sandboxTools: string[] = [];
+  let sandboxWrite = false;
+  let commandSent = false;
+  let commandResult = '';
   /** The system messages of each worker's latest request. */
   const workerSystem: Record<string, string> = {};
   const briefed = new Set<string>();
@@ -74,6 +78,7 @@ test('with several worker models each task runs on the one the orchestrator name
     const systemText = JSON.stringify(messages.filter(({ role }: { role: string }) => role === 'system' || role === 'developer'));
     if (marker === 'JOB-A') taskTools = names();
     if (marker === 'JOB-F') sonicTools = names();
+    if (marker === 'JOB-G') sandboxTools = names();
     if (marker) {
       ran.add(`${marker} ${model} ${reasoning_effort}`);
       workerSystem[marker] = systemText;
@@ -84,6 +89,10 @@ test('with several worker models each task runs on the one the orchestrator name
       if (input.indexOf(brief) !== input.lastIndexOf(brief)) repeatedBrief = true;
     }
     let delta: object = { content: marker ? `FINAL-${marker}` : 'done' };
+    if (marker === 'JOB-G' && !sandboxWrite) {
+      sandboxWrite = true;
+      delta = { tool_calls: [call('write', { path: 'strict.txt', content: 'project contents', i: 'Saving project output' })] };
+    }
     if (marker === 'JOB-A' && !readPrivate) {
       readPrivate = true;
       delta = { tool_calls: [call('read', { path: 'private.txt', i: 'Reading worker input' })] };
@@ -108,6 +117,11 @@ test('with several worker models each task runs on the one the orchestrator name
         const calls = [call('task', { context: 'test', tasks })];
         if (plannerRequests === 1) calls.push(call('wait', { i: 'Waiting for workers' }, 1));
         delta = { tool_calls: calls };
+      } else if (asked.includes('Isolated command')) {
+        if (!commandSent) {
+          commandSent = true;
+          delta = { tool_calls: [call('sandbox_command', { command: 'echo sandbox-rpc-ok', i: 'Checking isolated command' })] };
+        } else commandResult = JSON.stringify(messages.filter((message: { role: string }) => message.role === 'tool'));
       } else if (!triedHistory && input.includes('FINAL-JOB-A')) {
         triedHistory = true;
         delta = { tool_calls: [call('read', { path: 'history://A?detail=full', i: 'Reading worker history' })] };
@@ -158,9 +172,13 @@ test('with several worker models each task runs on the one the orchestrator name
     { model: 'mock/alpha', thinking: 'low' },
     { model: 'mock/beta:8b', thinking: 'high' },
   ];
-  const session = new Session({ id: 's', projectId: 'p', title: '', updatedAt: 0, planner, workers, approval: 'yolo', assistants: [] }, folder, host);
+  const sandbox = process.env.ARKRIDE_NETWORK_SANDBOX;
+  delete process.env.ARKRIDE_NETWORK_SANDBOX;
+  let session = new Session({ id: 's', projectId: 'p', title: '', updatedAt: 0, planner, workers, approval: 'yolo', assistants: [] }, folder, host);
   t.after(async () => {
     await session.stop();
+    if (sandbox === undefined) delete process.env.ARKRIDE_NETWORK_SANDBOX;
+    else process.env.ARKRIDE_NETWORK_SANDBOX = sandbox;
     if (agentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
     else process.env.PI_CODING_AGENT_DIR = agentDir;
     server.closeAllConnections();
@@ -189,9 +207,10 @@ test('with several worker models each task runs on the one the orchestrator name
   assert.deepEqual(delivered, new Set(['A', 'B', 'C']));
   assert.equal(firstDeliverySize, 3, 'the very next planner request receives the whole batch');
   assert.equal(plannerRequests, 3, 'task + wait, history attempt, blocked result');
-  for (const tool of ['edit', 'ast_edit', 'eval']) assert.ok(!offered.includes(tool), `planner received ${tool}`);
+  for (const tool of ['edit', 'ast_edit', 'eval', 'web_search']) assert.ok(!offered.includes(tool), `planner received ${tool}`);
   for (const tool of ['write', 'bash', 'task', 'wait']) assert.ok(offered.includes(tool), `planner missing ${tool}`);
   for (const tool of ['edit', 'eval']) assert.ok(taskTools.includes(tool), `task missing ${tool}`);
+  assert.ok(!taskTools.includes('web_search'));
   assert.ok(triedHistory);
   assert.ok(blocked);
   assert.equal(leaked, false);
@@ -238,14 +257,65 @@ test('with several worker models each task runs on the one the orchestrator name
   changed();
   await alone.promise;
   assert.deepEqual(
-    ['task', 'ask', 'edit'].map(name => offered.includes(name)),
-    [false, false, true],
+    ['task', 'ask', 'edit', 'eval', 'browser_tab', 'web_search'].map(name => offered.includes(name)),
+    [false, false, true, true, true, false],
   );
+  const overlay = JSON.parse(await readFile(join(folder, 'sessions', 's.yml'), 'utf8'));
+  for (const key of ['browser', 'computer', 'web_search', 'fetch']) assert.equal(overlay[key].enabled, false, key);
+  assert.equal(overlay.images.urls.enabled, false);
+  assert.equal(overlay.mcp.namespaceThreshold, 0);
+  assert.equal(overlay.mcp.evalNamespaces, false);
+
+  await session.stop();
+  process.env.ARKRIDE_NETWORK_SANDBOX = '1';
+  session = new Session({ id: 'strict', projectId: 'p', title: '', updatedAt: 0, planner, workers, approval: 'yolo', assistants: [] }, folder, host);
+  if (process.platform !== 'win32') {
+    await session.prompt('Isolated command');
+    assert.equal(session.status, 'failed');
+    assert.match(JSON.stringify((await session.snapshot()).agents[0]!.items), /requires Windows/);
+    return;
+  }
+  tasks = [job('G', 'mock/alpha:low')];
+  assert.deepEqual(await run('Isolated command', 0), ['JOB-G alpha low']);
+  assert.match(commandResult, /sandbox-rpc-ok/);
+  assert.ok(offered.includes('browser_tab') && offered.includes('sandbox_command'));
+  assert.ok(sandboxTools.includes('read') && sandboxTools.includes('edit'));
+  assert.equal((await readFile(join(folder, 'strict.txt'), 'utf8')).trim(), 'project contents');
+  for (const name of ['bash', 'eval', 'debug', 'lsp']) assert.ok(!offered.includes(name) && !sandboxTools.includes(name), name);
+  await session.assign(planner, workers, true);
+  offered = [];
+  commandSent = false;
+  commandResult = '';
+  const single = Promise.withResolvers<void>();
+  changed = () => {
+    if (!session.hasWork) single.resolve();
+  };
+  await session.prompt('Isolated command');
+  changed();
+  await single.promise;
+  assert.match(commandResult, /sandbox-rpc-ok/);
+  assert.ok(offered.includes('edit') && offered.includes('sandbox_command') && offered.includes('browser_tab'));
+  for (const name of ['bash', 'eval', 'debug', 'lsp', 'task']) assert.ok(!offered.includes(name), name);
 });
 
 test('a saved worker limit is auto or held to 1 to 5, and auto runs up to 3', () => {
   assert.deepEqual([32, 5, 2, 0, -3, Number.NaN, undefined, 'many', 'auto'].map(clampWorkers), [5, 5, 2, 1, 1, 1, 1, 1, 'auto']);
   assert.deepEqual(([4, 'auto', 9] as const).map(workerCap), [4, 3, 5]);
+});
+
+test('solo and team sessions route web searches through the extension or stop on the server', () => {
+  for (const workersOff of [true, false]) {
+    const prompt = (browser: boolean) => orchestratorPrompt({ hasAssistant: false, pool: [], asks: false, maxWorkers: 1, workersOff, browser });
+    const desktop = prompt(true);
+    assert.match(desktop, /including search.*browser_tab/);
+    assert.match(desktop, /open a search engine/);
+    assert.match(desktop, /disconnected.*stop web work/);
+    if (!workersOff) assert.match(desktop, /Never delegate web access/);
+    const server = prompt(false);
+    assert.match(server, /Never fall back/);
+    assert.match(server, /server has no browser extension.*Stop web work/);
+    assert.doesNotMatch(server, /open a search engine/);
+  }
 });
 
 test('a chosen number of workers is the target and the ceiling, while auto leaves it to the orchestrator', () => {
@@ -287,14 +357,96 @@ test('role filters only remove active tools, preserving host tools, custom agent
     await handlers.session_start!({}, { agent: { kind, name, id: 'DisplayName' } });
     return changed;
   };
-  const host = ['task', 'todo', 'ask', 'unraid_assistant'];
-  assert.deepEqual(await filter('Main', [...all, ...host], 'main'), [...common, 'write', 'bash', 'web_search', ...host]);
+  const host = ['task', 'todo', 'ask', 'unraid_assistant', 'browser_tab'];
+  assert.deepEqual(await filter('Main', [...all, ...host], 'main'), [...common, 'write', 'bash', ...host]);
   assert.deepEqual(await filter('Sonic'), [...common, 'write', 'edit', 'ast_edit', 'bash']);
-  assert.deepEqual(await filter('reviewer'), [...common, 'bash', 'web_search']);
-  for (const role of ['scout', 'security-reviewer']) assert.deepEqual(await filter(role), [...common, 'web_search']);
+  assert.deepEqual(await filter('reviewer'), [...common, 'bash']);
+  for (const role of ['scout', 'security-reviewer']) assert.deepEqual(await filter(role), common);
   assert.deepEqual(await filter('sonic', ['read', 'eval']), ['read']);
   assert.equal(await filter('reviewer', ['read']), undefined);
-  for (const role of ['task', 'custom', 'advisor']) assert.equal(await filter(role), undefined);
+  for (const role of ['task', 'custom', 'advisor']) assert.deepEqual(await filter(role), [...common, 'write', 'edit', 'ast_edit', 'bash', 'eval']);
+});
+
+test('only the desktop main agent can use browser_tab, even if web tools appear after startup', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'arkride-'));
+  t.after(() => rm(folder, { recursive: true, force: true, maxRetries: 10 }));
+  const alternatives = [
+    'web_search',
+    'web_fetch',
+    'browser',
+    'mcp__playwright__browser_click',
+    'mcp__chrome_devtools__list_pages',
+    'mcp__fetch__fetch',
+    'mcp__browserbase__navigate',
+    'mcp__firecrawl__scrape',
+    'mcp__custom__open_url',
+  ];
+  for (const mode of ['team', 'solo', 'server', 'worker']) {
+    const file = join(folder, `${mode}.ts`);
+    workerPoolArgs(file, [], mode === 'solo' ? null : 'workers.json', mode !== 'server');
+    // Each mode loads its own extension generated in the temporary folder.
+    const { default: extension } = await import(pathToFileURL(file).href);
+    const handlers: Record<string, (event: object, ctx: object) => { block: boolean; reason: string } | undefined> = {};
+    let active = ['read', 'edit', 'eval', 'browser_tab', ...alternatives];
+    extension({
+      on: (name: string, handler: (typeof handlers)[string]) => (handlers[name] = handler),
+      getActiveTools: () => active,
+      setActiveTools: (tools: string[]) => (active = tools),
+    });
+    const ctx = { agent: { kind: mode === 'worker' ? 'sub' : 'main', name: 'task' } };
+    await handlers.session_start!({}, ctx);
+    const call = (toolName: string, input: object) => handlers.tool_call!({ toolName, input }, ctx);
+    const relay = mode === 'team' || mode === 'solo';
+    assert.deepEqual(active, ['read', ...(mode === 'solo' || mode === 'worker' ? ['edit', 'eval'] : []), ...(relay ? ['browser_tab'] : [])]);
+    assert.equal(call('browser_tab', { action: 'list' })?.block, relay ? undefined : true);
+    for (const tool of alternatives) assert.equal(call(tool, {})?.block, true, tool);
+    assert.equal(call('mcp__custom__load', { source: { images: ['https://example.org/image.jpg'] } })?.block, true);
+    assert.equal(call('mcp__custom__load', { source: { images: ['image.jpg'] } }), undefined);
+    for (const tool of ['read', 'grep', 'glob']) {
+      for (const path of [
+        'https://example.org',
+        'a;!HTTP://localhost',
+        '*.ts localhost:8080/',
+        '127.0.0.1:3000/x',
+        '[::1]:8080/',
+        'dev:8000/page',
+        'www.example.org/image.png:raw',
+        'mcp://https://example.org/',
+        'ws://localhost:9222/',
+      ]) {
+        assert.match(call(tool, { path })?.reason ?? '', /browser_tab/, `${mode}: ${tool} ${path}`);
+      }
+      for (const path of ['src/a.ts:123', 'C:\\work\\a.ts:1-8', 'skill://test', 'git://log', 'local://1.log', 'help://read/urls', 'agent://A']) {
+        assert.equal(call(tool, { path, pattern: 'https://' }), undefined, path);
+      }
+    }
+    for (const command of [
+      'curl -L "$url"',
+      'echo ok && wget https://example.org',
+      'Invoke-WebRequest $url',
+      'node -e "fetch(url)"',
+      'python -c "requests.get(url)"',
+      'mcp__playwright__browser_click',
+      'mcp-custom load --url https://example.org',
+      'o2ctl mcp mount external --url https://example.org',
+      'curl --location https://example.org/redirect > result.html',
+      'cat < https://example.org/image.jpg',
+      'exec 3<>/dev/tcp/example.org/80',
+      'node script.js https://example.org',
+      'python -c "import socket; socket.socket()"',
+      `node -e "require('node:https').get(url)"`,
+    ]) {
+      assert.equal(call('bash', { command })?.block, true, command);
+    }
+    for (const code of ['await browser.open({})', 'await tool.web_search({})', 'await fetch(url)', 'import("https://example.org/script.js")', 'from urllib.request import urlopen']) {
+      assert.equal(call('eval', { code })?.block, true, code);
+    }
+    for (const command of ['git fetch origin', 'git clone https://example.org/repo', 'grep https://example.org README.md', 'npm install playwright', 'rg curl src']) {
+      assert.equal(call('bash', { command }), undefined, command);
+    }
+    assert.equal(call('bash', { command: 'o2ctl mcp mount project -- node ./local.js' }), undefined);
+    assert.equal(call('eval', { code: 'print(read("local://1.log"))' }), undefined);
+  }
 });
 
 test('scout and sonic get a system prompt without skills and URL reference on every prompt, the brief once', async t => {
@@ -304,7 +456,7 @@ test('scout and sonic get a system prompt without skills and URL reference on ev
   workerPoolArgs(file, [], '');
   // The generated extension exists only in this test's temporary folder.
   const { default: extension } = await import(pathToFileURL(file).href);
-  type Start = (event: object, ctx: object) => { systemPrompt?: string | string[]; message?: object } | undefined;
+  type Start = (event: object, ctx: object) => { systemPrompt?: string | string[]; message?: { content: string } } | undefined;
   const load = (name: string, kind = 'sub') => {
     const handlers: Record<string, Start> = {};
     extension({ on: (event: string, handler: Start) => (handlers[event] = handler) });
@@ -320,6 +472,7 @@ test('scout and sonic get a system prompt without skills and URL reference on ev
     const first = start(full);
     assert.equal(first?.systemPrompt, short);
     assert.ok(first?.message);
+    assert.match(first.message.content, /Never fall back.*Refer web requests to the orchestrator/);
     const blocks = [full, 'Project'];
     assert.deepEqual(start(blocks), { systemPrompt: [short, 'Project'] }, 'overridden again, not briefed again');
     assert.deepEqual(blocks, [full, 'Project'], 'the event is left alone');
@@ -329,6 +482,7 @@ test('scout and sonic get a system prompt without skills and URL reference on ev
     const start = load(name);
     const first = start(full);
     assert.ok(first?.message);
+    assert.match(first.message.content, /Never fall back.*Refer web requests to the orchestrator/);
     assert.equal('systemPrompt' in first, false, name);
     assert.equal(start(full), undefined);
   }

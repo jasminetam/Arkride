@@ -109,7 +109,7 @@ async function loadFile(file: string, id: string, blobs: string): Promise<Loaded
       if (entry.message.toolName === 'todo') todos = entry.message.details?.phases ?? todos;
     }
   }
-  transcript.settle();
+  transcript.finishReplay();
   if (id !== 'main') Object.assign(meta, splitSelector(meta.model));
   const last = branch.findLast(entry => entry.type === 'message');
   if (last) {

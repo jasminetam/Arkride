@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import type { BrowserAction, BrowserToolArgs, BrowserToolContent } from '../shared/browser.ts';
 import type {
   AgentMeta,
@@ -18,6 +19,7 @@ import type {
   ProjectFinalized,
   Quota,
   QueuedMessage,
+  SessionRouting,
   SessionSnapshot,
   SessionState,
   Settings,
@@ -28,12 +30,14 @@ import type {
 import { ORCHESTRATOR_SHAKE_AT, WORKER_SHAKE_AT, workerCap } from '../shared/limits.ts';
 import type { PetSignal } from './petEvents.ts';
 import { parseSuggestions, parseSummary, parseTitle } from '../shared/suggestions.ts';
+import { effectiveRouting, snapshotRouting } from '../shared/sessionRouting.ts';
 import { firstReset, workerChoices } from '../shared/workerChoices.ts';
 import { workerCheckArgs } from './workerCheck.ts';
 import { accessArgs, agentPools, allowedAccounts, type ListedAccount, listAccounts, retryOverlay, userChains } from './accountAccess.ts';
 import { type AccountPolicy, accountPolicies } from './accountPriority.ts';
 import { loadHistory, splitSelector } from './history.ts';
 import { dropWebuiModels } from './migrate.ts';
+import { SANDBOX_SETTINGS, SANDBOX_TOOL, SANDBOX_TOOLS, sandboxCommand } from './networkSandbox.ts';
 import { OmpClient, toCommands } from './omp.ts';
 import { finishWork, trackWork } from './openItems.ts';
 import { intentPercent, splitProgress, todoPercent, todosOf } from './progress.ts';
@@ -63,6 +67,8 @@ export interface SessionRecord extends Assignment {
   projectId: string;
   title: string;
   updatedAt: number;
+  /** null means no completed reply; older records without this field may have a completed progress report. */
+  completedAt?: number | null;
   sessionFile?: string;
   /** The copy an isolated session works in. */
   workspace?: Workspace;
@@ -190,6 +196,15 @@ const IDLE_STOP_MS = 15 * 60_000;
 const MAX_LISTED = 5;
 /** Only the orchestrator starts workers: nested ones would slip past its budget. */
 const MAX_DEPTH = 1;
+/** Disable native web clients before tools load. Keep individual MCP tool names visible to the policy hook. */
+const WEB_POLICY = {
+  browser: { enabled: false },
+  computer: { enabled: false },
+  fetch: { enabled: false },
+  web_search: { enabled: false },
+  images: { urls: { enabled: false } },
+  mcp: { evalNamespaces: false, namespaceThreshold: 0 },
+};
 /** What everything waiting for a called-off launch is rejected with. */
 const CANCELLED = new Error('Stopped before omp started');
 
@@ -198,6 +213,9 @@ interface Launch {
   controller: AbortController;
   client: Promise<OmpClient>;
   omp?: OmpClient;
+  /** Only state reported by this process, never restored transcript metadata. */
+  model?: string;
+  thinking?: string;
   /** Past calling off: omp runs, and takes an `abort` itself. */
   ready: boolean;
 }
@@ -327,6 +345,7 @@ export function parseGitStatus(output: string): GitInfo {
 export class Session {
   readonly record: SessionRecord;
   #host: SessionHost;
+  readonly #sandbox = process.env.ARKRIDE_NETWORK_SANDBOX === '1';
   #projectPath: string;
   /** Who waits for the run to end. */
   #run: PromiseWithResolvers<void> | undefined;
@@ -336,6 +355,7 @@ export class Session {
   #agents = new Map<string, Agent>();
   #state: SessionState = { todos: [], requests: [], queued: [], removed: [], git: null };
   #finishedReply = false;
+  #overflow: 'pending' | 'handoff' | 'resuming' | 'attempted' | undefined;
   #gitRunning = false;
   #gitAgain = false;
   #loaded: Promise<void> | null = null;
@@ -343,6 +363,9 @@ export class Session {
   #tainted = false;
   #omp: OmpClient | null = null;
   #launch: Launch | null = null;
+  /** A steer arriving during an idle prompt's model check must not overtake that prompt. */
+  #preparing: { client: Promise<OmpClient>; controller: AbortController } | null = null;
+  #changingModel: Promise<void> | null = null;
   /** Launches called off and not yet over: the next one and `stop` wait for them. */
   #cancelled: Promise<unknown> = Promise.resolve();
   #deleted = false;
@@ -394,6 +417,7 @@ export class Session {
   #refusedModel = '';
 
   constructor(record: SessionRecord, projectPath: string, host: SessionHost) {
+    record.routing ??= snapshotRouting(host.settings);
     this.record = record;
     this.#projectPath = projectPath;
     this.#host = host;
@@ -487,8 +511,10 @@ export class Session {
     this.#schedule();
     if (next.status === before.status) return;
     if (next.id === 'main' && isActive(next.status) !== isActive(before.status)) {
-      if (isActive(next.status)) this.#finishedReply = false;
-      else if (!next.rateLimited) finishWork(this.record, agent.transcript.items);
+      if (isActive(next.status)) {
+        this.#finishedReply = false;
+        this.record.completedAt = null;
+      } else if (!next.rateLimited) finishWork(this.record, agent.transcript.items);
       this.#reportsHalted = false;
       this.timeReports();
     }
@@ -648,7 +674,7 @@ export class Session {
     return true;
   }
 
-  async #start(launch: Launch) {
+  async #start(launch: Launch): Promise<OmpClient> {
     const { signal } = launch.controller;
     // Taken now: once this launch is called off, `#cancelled` holds it too.
     const earlier = this.#cancelled;
@@ -667,13 +693,15 @@ export class Session {
       // What was read so far is the project folder's.
       this.#refreshGit();
     }
-    const { id, planner, approval, sessionFile, forkFrom } = this.record;
+    this.#outdated = false;
+    const { id, approval, sessionFile, forkFrom, workersOff } = this.record;
+    const route = effectiveRouting(this.record, this.#host.settings);
+    const { planner, workers, preferredAccounts, disabledAccounts, fallbackModels } = route;
     const folder = join(this.#host.folder, 'sessions');
     mkdirSync(folder, { recursive: true });
     const promptFile = join(folder, `${id}.md`);
-    this.#accountPolicies = await accountPolicies(this.#host.omp, this.#cwd, this.#host.settings.preferredAccounts);
+    this.#accountPolicies = await accountPolicies(this.#host.omp, this.#cwd, preferredAccounts);
     signal.throwIfAborted();
-    const { disabledAccounts = {}, fallbackModels = [] } = this.#host.settings;
     const off = Object.keys(disabledAccounts).length > 0;
     let listed: ListedAccount[] = [];
     if (off || fallbackModels.length) {
@@ -686,9 +714,12 @@ export class Session {
     this.#providers = [...new Set(listed.map(account => account.provider))];
     this.#ownChains = fallbackModels.length ? await userChains(this.#host.omp, this.#cwd) : {};
     signal.throwIfAborted();
-    this.#pool = poolOf(this.record);
-    this.#workersOff = !!this.record.workersOff;
-    const hasAssistant = this.#host.webui !== null && !this.#workersOff;
+    if (this.#outdated) return this.#start(launch);
+    this.#pool = poolOf({ workers, workersOff });
+    this.#workersOff = !!workersOff;
+    if (this.#sandbox && process.platform !== 'win32') throw new Error('ARKRIDE_NETWORK_SANDBOX=1 requires Windows. No agent was started.');
+    const hasAssistant = !this.#sandbox && this.#host.webui !== null && !this.#workersOff;
+    const merge = !this.#sandbox && !!this.record.merge;
     const project = this.record.workspace && this.#projectPath;
     const { maxWorkers } = this.#host.settings;
     writeFileSync(
@@ -701,30 +732,35 @@ export class Session {
         maxWorkers,
         workersOff: this.#workersOff,
         project,
-        merge: !!this.record.merge,
+        merge,
       }),
     );
-    this.#writeOverlay();
+    this.#writeOverlay(route);
 
     const args = ['--config', this.#overlayFile, '--append-system-prompt', promptFile, '--approval-mode', approval];
     this.#rosterFile = this.#workersOff ? '' : join(folder, `${id}.workers.json`);
     this.#writeRoster();
-    if (!this.#workersOff) args.push(...workerPoolArgs(join(folder, `${id}.pool.ts`), this.#pool, this.#rosterFile));
+    args.push(...workerPoolArgs(join(folder, `${id}.pool.ts`), this.#pool, this.#rosterFile || null, !!this.#host.browserTool, this.#sandbox));
     args.push(...accessArgs(join(folder, `${id}.accounts.ts`), this.#allowed));
     args.push(...workerCheckArgs(join(folder, `${id}.check.ts`), this.#host.settings.workerTokenCheck));
     this.#requestFile = join(folder, `${id}.switch.json`);
     args.push(...recoveryArgs(join(folder, `${id}.switch.ts`), this.#requestFile));
+    if (this.#sandbox) {
+      // Restrict discovery at startup as well as calls: a hook alone cannot stop an MCP server starting.
+      for (let index = 0; index < args.length; index++) if (args[index] === '-e') args[index] = '--trusted-extension';
+      const tools = SANDBOX_TOOLS.filter(name => !(name === 'ask' && approval === 'yolo') && !(name === 'task' && this.#workersOff));
+      args.push('--untrusted-project', '--cwd', this.#cwd, '--tools', tools.join(','), '--only-mcp', randomUUID());
+    }
     if (planner.model) args.push('--model', planner.model);
     if (planner.thinking) args.push('--thinking', planner.thinking);
     if (sessionFile && existsSync(sessionFile)) args.push('--resume', sessionFile);
     else if (forkFrom && existsSync(forkFrom)) args.push('--fork', forkFrom);
 
     this.#stopping = false;
-    this.#outdated = false;
     // One that was let go of has nothing more to say about this session.
     const omp: OmpClient = new OmpClient({
       omp: this.#host.omp,
-      cwd: this.#cwd,
+      cwd: this.#sandbox ? folder : this.#cwd,
       args,
       onFrame: frame => {
         if (this.#omp === omp) this.#frame(frame);
@@ -744,7 +780,7 @@ export class Session {
         omp.request({ type: 'set_event_filter', events: null, messageUpdates: 'delta' }),
         omp.request({
           type: 'set_host_tools',
-          tools: [...(this.#host.browserTool ? [BROWSER_TOOL] : []), ...(hasAssistant ? [ASSISTANT_TOOL] : []), ...(project && this.record.merge ? [MERGE_TOOL] : [])],
+          tools: [...(this.#host.browserTool ? [BROWSER_TOOL] : []), ...(this.#sandbox ? [SANDBOX_TOOL] : []), ...(hasAssistant ? [ASSISTANT_TOOL] : []), ...(project && merge ? [MERGE_TOOL] : [])],
         }),
       ]);
       signal.throwIfAborted();
@@ -754,6 +790,12 @@ export class Session {
       await omp.stop();
       throw error;
     }
+    if (this.#outdated && !signal.aborted) {
+      this.#omp = null;
+      await omp.stop();
+      signal.throwIfAborted();
+      return this.#start(launch);
+    }
     return omp;
   }
 
@@ -762,10 +804,10 @@ export class Session {
   }
 
   /** omp re-reads this overlay before every spawn, so a new worker model applies to the next worker. JSON is valid YAML. */
-  #writeOverlay() {
-    const { planner, workers, workersOff } = this.record;
+  #writeOverlay({ planner, workers, fallbackModels } = effectiveRouting(this.record, this.#host.settings)) {
+    const { workersOff } = this.record;
     const overrides: Record<string, string> = {};
-    const pool = poolOf(this.record);
+    const pool = poolOf({ workers, workersOff });
     // An override would forbid choosing per task, so only a single model is set that way.
     if (workers.length === 1) for (const agent of ['task', 'sonic', 'scout']) overrides[agent] = selector(workers[0]!);
     // A reviewer weaker than the author is no review.
@@ -793,19 +835,42 @@ export class Session {
     const advisor = this.record.advisor === undefined ? undefined : { enabled: this.record.advisor };
     const ask = this.record.approval === 'yolo' ? { enabled: false } : undefined;
     const providers = [...this.#providers, ...[planner, ...workers].flatMap(({ model }) => (model ? [model.slice(0, model.indexOf('/'))] : []))];
-    const retry = retryOverlay((this.#host.settings.fallbackModels ?? []).map(selector), providers, this.#allowed, this.#ownChains);
+    const retry = retryOverlay(fallbackModels.map(selector), providers, this.#allowed, this.#ownChains);
     const async = workersOff ? undefined : { widgets: false };
     // Calls in a session are rarely more than five minutes apart, and a one-hour cache write costs 1.6 times a five-minute one.
     // Workers inherit this.
-    writeFileSync(this.#overlayFile, JSON.stringify({ task, async, modelRoles, providers: { cacheRetention: 'short' }, compaction, tools: { intentTracing: true }, auth, advisor, ask, retry }));
+    writeFileSync(
+      this.#overlayFile,
+      JSON.stringify({
+        task,
+        async,
+        modelRoles,
+        providers: { cacheRetention: 'short' },
+        compaction,
+        tools: { intentTracing: true },
+        ...WEB_POLICY,
+        ...(this.#sandbox && SANDBOX_SETTINGS),
+        auth,
+        advisor,
+        ask,
+        retry,
+      }),
+    );
   }
 
   /** `keepAdvisor` after the user turned it on or off: the next omp starts the same way. */
   async #refreshState(keepAdvisor = false) {
-    const state = await this.#omp!.request<OmpState>({ type: 'get_state' });
+    const omp = this.#omp!;
+    const state = await omp.request<OmpState>({ type: 'get_state' });
+    if (omp !== this.#omp) return;
     const { model, thinkingLevel, contextUsage } = state;
+    const current = model && `${model.provider}/${model.id}`;
+    if (this.#launch?.omp === omp) {
+      this.#launch.model = current;
+      this.#launch.thinking = thinkingLevel;
+    }
     this.#update(this.#main, {
-      ...(model && { model: `${model.provider}/${model.id}` }),
+      ...(current && { model: current }),
       ...(thinkingLevel && { thinking: thinkingLevel }),
       ...(contextUsage?.contextWindow && { contextWindow: contextUsage.contextWindow }),
       ...(contextUsage && contextUsage.percent !== null && { contextPercent: contextUsage.percent }),
@@ -833,6 +898,7 @@ export class Session {
       contextPercent: stats.contextUsage?.percent ?? undefined,
       contextWindow: stats.contextUsage?.contextWindow ?? this.#main.meta.contextWindow,
     });
+    return stats.contextUsage?.percent;
   }
 
   #exited(error: Error) {
@@ -901,6 +967,7 @@ export class Session {
   takeOver(text = '') {
     if (SIDE_QUESTION.test(text)) return;
     this.#interruptions++;
+    this.#overflow = undefined;
     this.#endRun(new Error('You took over the session'));
   }
 
@@ -944,6 +1011,34 @@ export class Session {
     }
   }
 
+  /** Resume can restore a different model, and an idle process may still be on its last fallback. */
+  async #preparePrompt(canRestart: boolean, signal: AbortSignal) {
+    const warm = this.#launch?.ready;
+    let omp = await this.#connect();
+    if (this.#changingModel) await this.#changingModel;
+    if (signal.aborted || this.#omp !== omp) throw CANCELLED;
+    if (warm && this.record.planner.model) await this.#refreshState();
+    for (;;) {
+      if (signal.aborted || this.#omp !== omp) throw CANCELLED;
+      if (canRestart && this.#outdated) {
+        // A launch-only choice changed during the check. No run has begun, so keep the pending prompt.
+        this.#launch = null;
+        this.#omp = null;
+        this.#cancelled = omp.stop();
+        omp = await this.#connect();
+        continue;
+      }
+      const { planner } = this.record;
+      const { model, thinking } = this.#launch!;
+      if (planner.model && (planner.model !== model || (planner.thinking && planner.thinking !== thinking))) {
+        await this.#changePlanner(omp, planner, planner.model !== model);
+        if (planner !== this.record.planner || (canRestart && this.#outdated)) continue;
+      }
+      if (signal.aborted || this.#omp !== omp) throw CANCELLED;
+      return omp;
+    }
+  }
+
   async prompt(text: string, images: ImageAttachment[] = [], queue = false) {
     if (MCP_COMMAND.test(text)) return this.#mcp(text, this.#main);
     if (/^\/clear\s*$/.test(text)) return this.#clear();
@@ -953,6 +1048,8 @@ export class Session {
     if (!record.title) record.title = text.split('\n', 1)[0]!.slice(0, 80);
     record.updatedAt = Date.now();
     const wasActive = isActive(this.status);
+    if (!wasActive) this.#overflow = undefined;
+    const canRestart = !wasActive && !this.hasWork;
     clearTimeout(this.#idleTimer);
     this.#update(this.#main, { status: 'running', activity: this.#omp ? 'Thinking' : 'Starting omp' });
     // Sent before the stopped run has ended: it is timed again, from the same start.
@@ -961,8 +1058,15 @@ export class Session {
       this.timeReports();
     }
     this.#host.changed();
+    if (!wasActive) {
+      const controller = new AbortController();
+      this.#preparing = { controller, client: this.#preparePrompt(canRestart, controller.signal) };
+    }
+    const preparing = this.#preparing;
     try {
-      const omp = await this.#connect();
+      const omp = await (preparing?.client ?? this.#connect());
+      if (preparing?.controller.signal.aborted) return;
+      if (this.#preparing === preparing) this.#preparing = null;
       this.#writeRoster();
       const reply = await omp.request<{ agentInvoked?: boolean } | undefined>({
         type: 'prompt',
@@ -985,7 +1089,8 @@ export class Session {
         void this.#refreshStats().catch(() => {});
       }
     } catch (error) {
-      if (error === CANCELLED) return; // Whoever called it off has settled the status.
+      if (this.#preparing === preparing) this.#preparing = null;
+      if (error === CANCELLED || preparing?.controller.signal.aborted) return; // Whoever called it off has settled the status.
       this.#main.transcript.notice('error', (error as Error).message);
       this.#update(this.#main, { status: 'failed' });
       this.#endRun(error as Error);
@@ -1001,6 +1106,7 @@ export class Session {
     this.timeReports();
     // The next message names the new conversation: the model takes the first one it sees for the title.
     this.record.title = '';
+    this.record.completedAt = null;
     delete this.record.suggestions;
     delete this.record.summary;
     // Clearing the transcript does not undo edits or resolve unfinished work.
@@ -1185,9 +1291,11 @@ export class Session {
       projectId,
       title: title && `Fork of ${title}`,
       updatedAt: Date.now(),
+      completedAt: null,
       planner,
       workers,
       workersOff,
+      ...(this.record.routing && { routing: this.record.routing }),
       approval,
       isolated,
       advisor,
@@ -1210,9 +1318,9 @@ export class Session {
 
   /** omp reads its MCP servers, advisors and Arkride's worker models when it starts, so it restarts: now when idle, else once it settles. */
   reload() {
-    if (!this.#omp) return;
+    if (!this.#launch) return;
     this.#outdated = true;
-    if (!this.hasWork) this.#close();
+    if (this.#launch.ready && !this.hasWork) this.#close();
   }
 
   #stopWhenIdle() {
@@ -1249,6 +1357,7 @@ export class Session {
 
   /** Stops the orchestrator's turn. Workers keep running until they are stopped themselves. */
   async abort() {
+    const recovering = this.#overflow === 'handoff' || this.#overflow === 'pending' || this.#overflow === 'resuming';
     this.takeOver();
     const outage = this.#outage;
     this.#reportsHalted = true;
@@ -1256,11 +1365,18 @@ export class Session {
     this.#dropOutage();
     // What the user stops is not waited out.
     this.#update(this.#main, { rateLimited: false });
-    // An omp that is still starting has no run yet: it is not started at all.
-    if (!this.#cancelLaunch()) await this.#omp?.request({ type: 'abort' });
-    if (!outage) return;
+    // No prompt has reached omp during the idle model check, so there is no run to abort.
+    if (this.#preparing) {
+      this.#preparing.controller.abort();
+      this.#preparing = null;
+      if (!this.#cancelLaunch()) {
+        this.#update(this.#main, { status: 'idle' });
+        this.#stopWhenIdle();
+      }
+    } else if (!this.#cancelLaunch()) await this.#omp?.request({ type: 'abort' });
+    if (!outage && !recovering) return;
     // omp may have no run left whose end would say so.
-    if (outage.at) this.#main.transcript.notice('info', 'Stopped waiting for the usage to reset.');
+    if (outage?.at) this.#main.transcript.notice('info', 'Stopped waiting for the usage to reset.');
     this.#update(this.#main, { status: 'idle' });
     this.#stopWhenIdle();
   }
@@ -1270,21 +1386,23 @@ export class Session {
     this.#setState({ requests: this.#state.requests.filter(request => request.id !== requestId) });
   }
 
-  async assign(planner: ModelChoice, workers: ModelChoice[], workersOff?: boolean) {
-    const before = selector(this.record.planner);
-    ({ planner, workers } = dropWebuiModels({ planner, workers }));
-    const changed = selector(planner) !== before;
-    this.record.planner = planner;
-    this.record.workers = workers;
-    this.record.workersOff = workersOff;
+  async assign(planner: ModelChoice, workers: ModelChoice[], workersOff?: boolean, routing: SessionRouting | undefined = this.record.routing) {
+    ({ planner, workers, routing } = dropWebuiModels({ planner, workers, routing }));
+    const changed = selector(planner) !== selector(this.record.planner);
+    const policyChanged = !isDeepStrictEqual(routing, this.record.routing);
+    Object.assign(this.record, { planner, workers, workersOff, routing });
     this.#host.changed();
-    if (!this.#omp) return;
+    if (!this.#launch) return;
+    if (!this.#launch.ready) return this.reload();
     // Until the restart, omp keeps the overlay that matches its prompt and extension.
-    if (!!workersOff === this.#workersOff && poolOf(this.record).join() === this.#pool.join()) this.#writeOverlay();
-    else this.reload();
-    if (this.#closing) return; // The next process starts with the new choices.
-    if (!changed || !planner.model) return;
-    await this.#setModel(this.#omp, planner);
+    if (policyChanged || (changed && !planner.model) || !!workersOff !== this.#workersOff || poolOf(this.record).join() !== this.#pool.join()) this.reload();
+    else if (!this.#outdated) this.#writeOverlay();
+    const omp = this.#omp;
+    if (!omp || this.#closing || this.#preparing || !changed || !planner.model) return;
+    while (this.#changingModel) await this.#changingModel;
+    if (this.#omp !== omp || this.#preparing || selector(this.record.planner) !== selector(planner)) return;
+    await this.#changePlanner(omp, planner, planner.model !== this.#launch?.model || !planner.thinking);
+    if (selector(this.record.planner) !== selector(planner)) return;
     // Another model was chosen rather than waiting: it goes on now.
     if (this.#outage?.at) {
       this.#dropOutage();
@@ -1300,7 +1418,10 @@ export class Session {
 
   async stop() {
     this.#interruptions++;
+    this.#overflow = undefined;
     this.#endRun(new Error('The session was closed'));
+    this.#preparing?.controller.abort();
+    this.#preparing = null;
     this.#cancelLaunch();
     this.#stopping = true;
     clearTimeout(this.#idleTimer);
@@ -1312,6 +1433,39 @@ export class Session {
     await Promise.all([this.#omp?.stop(), this.#cancelled]);
   }
 
+  async #recoverContext(omp: OmpClient) {
+    const since = this.#interruptions;
+    this.#overflow = 'handoff';
+    const current = () => omp === this.#omp && since === this.#interruptions && this.#overflow === 'handoff';
+    this.#update(this.#main, { status: 'running', activity: 'Trimming a full context' });
+    try {
+      // A handoff needs output space too. Leave a quarter window for estimation error and the next reply.
+      let percent: number | null | undefined;
+      for (const message of ['/shake', '/shake thinking']) {
+        const reply = await omp.request<{ agentInvoked?: boolean }>({ type: 'prompt', message });
+        if (!current()) return;
+        if (reply?.agentInvoked !== false) throw new Error('omp did not confirm the context trim');
+        percent = await this.#refreshStats();
+        if (!current()) return;
+        if (percent != null && percent <= 75) break;
+      }
+      if (percent == null || percent > 75) {
+        this.#update(this.#main, { activity: 'Handing off a full context' });
+        await omp.request({ type: 'handoff' });
+        if (!current()) return;
+      }
+      this.#overflow = 'resuming';
+      void this.#refreshState().catch(() => {}); // The exit handler reports a lost process.
+      await omp.request({ type: 'resume' });
+    } catch (error) {
+      if (omp !== this.#omp || since !== this.#interruptions) return;
+      this.#overflow = 'attempted';
+      this.#main.transcript.notice('error', (error as Error).message);
+      this.#update(this.#main, { status: 'failed' });
+      this.#settled();
+    }
+  }
+
   #frame(frame: Frame) {
     switch (frame.type) {
       case 'prompt_result':
@@ -1320,6 +1474,14 @@ export class Session {
           this.#main.transcript.settle();
           this.#showWait();
         } else if (frame.status === 'error') {
+          if (this.#overflow) this.#overflow = 'attempted';
+          const overflow = /context_length_exceeded|maximum context length|handoff input does not fit/i.test(frame.error?.message ?? '');
+          if (overflow && this.#omp && isActive(this.status) && !this.#reportsHalted && !this.#stopping && !this.#overflow) {
+            this.#finishedReply = false;
+            this.#overflow = 'pending';
+            if (frame.sessionSettled) void this.#recoverContext(this.#omp);
+            return;
+          }
           this.#main.transcript.notice('error', frame.error?.message ?? 'The prompt failed');
           this.#update(this.#main, { status: 'failed' });
           // Before the agent ran, no `session_settled` follows. After a usage limit one does, and it may be waited out.
@@ -1336,6 +1498,8 @@ export class Session {
         }
         return;
       case 'session_settled':
+        if (this.#overflow === 'handoff' || this.#overflow === 'resuming') return;
+        if (this.#overflow === 'pending' && this.#omp) return void this.#recoverContext(this.#omp);
         for (const pending of this.#switches.values()) {
           if (pending.steered || pending.started) continue;
           pending.timers.push(setTimeout(() => pending.end(new Error('The orchestrator did not wake the worker')), WAKE_GRACE_MS));
@@ -1424,9 +1588,10 @@ export class Session {
     // Going idle resets the stop flag. A stopped or exhausted run did not complete.
     const { startedAt, rateLimited } = this.#main.meta;
     const completed = isActive(this.status) && !this.#reportsHalted && !this.#stopping && !rateLimited;
+    this.record.updatedAt = Date.now();
+    this.record.completedAt = completed && answered ? this.record.updatedAt : null;
     if (completed && answered) this.#host.pet?.(this, 'main', 'complete');
     if (isActive(this.status)) this.#update(this.#main, { status: 'idle' });
-    this.record.updatedAt = Date.now();
     const { reports } = this.record;
     const latest = reports?.at(-1);
     if (completed && reports && latest && latest.startedAt === startedAt) {
@@ -1449,8 +1614,8 @@ export class Session {
     if (delayMs) this.#refused.set(model, Date.now() + delayMs);
     const quota = await this.#host.quota();
     if (this.#outage !== outage) return true; // The user or omp moved on.
-    const { fallbackModels = [], disabledAccounts } = this.#host.settings;
-    const next = model ? firstReset([{ model, thinking }, this.record.planner, ...fallbackModels], this.#refused, quota, disabledAccounts) : undefined;
+    const { planner, fallbackModels, disabledAccounts } = effectiveRouting(this.record, this.#host.settings);
+    const next = model ? firstReset([{ model, thinking }, planner, ...fallbackModels], this.#refused, quota, disabledAccounts) : undefined;
     if (!next) {
       this.#outage = null;
       return false;
@@ -1495,11 +1660,22 @@ export class Session {
     await this.prompt(CONTINUE_PROMPT);
   }
 
-  async #setModel(omp: OmpClient, { model, thinking }: ModelChoice) {
-    const slash = model.indexOf('/');
-    await omp.request({ type: 'set_model', provider: model.slice(0, slash), modelId: model.slice(slash + 1) });
+  async #changePlanner(omp: OmpClient, planner: ModelChoice, changeModel: boolean) {
+    this.#changingModel = this.#setModel(omp, planner, changeModel);
+    try {
+      await this.#changingModel;
+    } finally {
+      this.#changingModel = null;
+    }
+  }
+
+  async #setModel(omp: OmpClient, { model, thinking }: ModelChoice, changeModel = true) {
+    if (changeModel) {
+      const slash = model.indexOf('/');
+      await omp.request({ type: 'set_model', provider: model.slice(0, slash), modelId: model.slice(slash + 1) });
+    }
     if (thinking) await omp.request({ type: 'set_thinking_level', level: thinking });
-    await this.#refreshState();
+    if (this.#omp === omp) await this.#refreshState();
   }
 
   #dropOutage() {
@@ -1549,6 +1725,8 @@ export class Session {
         void this.#pickUp();
         break;
       case 'agent_start':
+        if (this.#overflow === 'resuming' || this.#overflow === 'handoff') this.#overflow = 'attempted';
+        else if (this.#overflow === 'pending') this.#overflow = undefined;
         if (!this.record.pendingWork) {
           this.record.pendingWork = [];
           this.#host.changed();
@@ -1709,7 +1887,8 @@ export class Session {
     if (this.#switches.has(workerId)) throw new Error('A model switch is already under way');
     if (this.record.workersOff && !isActive(agent.meta.status)) throw new Error('Workers are off in this session. Turn them on to switch this worker.');
     if (!agent.meta.rateLimited || agent.meta.status === 'aborted') throw new Error('The worker is not rate limited');
-    const choice = workerChoices(this.record.workers, agent.meta.model, models, quota, this.#host.settings.disabledAccounts).find(choice => choice.model === model);
+    const { workers, disabledAccounts } = effectiveRouting(this.record, this.#host.settings);
+    const choice = workerChoices(workers, agent.meta.model, models, quota, disabledAccounts).find(choice => choice.model === model);
     // Whitespace would end `/switch`'s argument.
     if (!choice || /\s/.test(selector(choice))) throw new Error(`${model} cannot take over this worker`);
 
@@ -1923,6 +2102,14 @@ export class Session {
 
   async #hostTool(call: HostToolCall) {
     const { id, arguments: args } = call;
+    if (this.#sandbox && call.toolName === SANDBOX_TOOL.name) {
+      return this.#answer(id, async signal => [{ type: 'text', text: await sandboxCommand(args.command, signal) }]);
+    }
+    if (this.#sandbox && call.toolName !== BROWSER_TOOL.name) {
+      return this.#answer(id, async () => {
+        throw new Error('This host tool is disabled by the network sandbox.');
+      });
+    }
     if (call.toolName === BROWSER_TOOL.name) {
       return this.#answer(id, signal => {
         if (!BROWSER_TOOL.parameters.properties.action.enum.includes(args.action as BrowserAction)) throw new Error(`Unknown browser action ${String(args.action)}`);

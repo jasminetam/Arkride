@@ -33,7 +33,74 @@ export interface BrowserStatus extends BrowserAccess {
 
 export type BrowserActionRequest = 'status' | 'enable' | 'stop' | 'approve' | 'revoke' | 'select' | 'on' | 'off';
 
-export const BROWSER_ACTIONS = ['list', 'read', 'screenshot', 'click', 'hover', 'type', 'select', 'press', 'scroll', 'dialog', 'navigate', 'open', 'back', 'reload', 'show', 'close'] as const;
+export const INSPECT_FIELDS = ['text', 'html', 'value', 'attr', 'count', 'box', 'styles', 'visible', 'enabled', 'checked', 'aria', 'markdown'] as const;
+export const WAIT_STATES = ['attached', 'detached', 'visible', 'hidden'] as const;
+
+export const BROWSER_ACTIONS = [
+  'list',
+  'read',
+  'inspect',
+  'wait',
+  'frames',
+  'focus',
+  'check',
+  'uncheck',
+  'highlight',
+  'scrollIntoView',
+  'fill',
+  'pushState',
+  'screenshot',
+  'metrics',
+  'console',
+  'errors',
+  'clearConsole',
+  'requests',
+  'clearRequests',
+  'emulate',
+  'devices',
+  'vitals',
+  'webmcpList',
+  'webmcpInvoke',
+  'webmcpEvents',
+  'reactEnable',
+  'reactTree',
+  'reactInspect',
+  'reactRenders',
+  'reactSuspense',
+  'recordStart',
+  'recordRestart',
+  'recording',
+  'recordStop',
+  'pdf',
+  'profileStart',
+  'profileStop',
+  'traceStart',
+  'traceStop',
+  'harStart',
+  'harStop',
+  'downloads',
+  'waitForDownload',
+  'keyDown',
+  'keyUp',
+  'mouseDown',
+  'mouseUp',
+  'dialogInfo',
+  'click',
+  'hover',
+  'drag',
+  'type',
+  'select',
+  'press',
+  'scroll',
+  'dialog',
+  'navigate',
+  'open',
+  'back',
+  'forward',
+  'reload',
+  'show',
+  'close',
+] as const;
 
 export type BrowserAction = (typeof BROWSER_ACTIONS)[number];
 
@@ -41,11 +108,31 @@ export interface BrowserToolArgs {
   action: BrowserAction;
   tabId?: number;
   ref?: string;
+  selector?: string;
+  frame?: string;
+  field?: (typeof INSPECT_FIELDS)[number];
+  name?: string;
+  arguments?: Record<string, unknown>;
+  confirm?: true;
+  nodeId?: number;
+  state?: (typeof WAIT_STATES)[number];
+  timeout?: number;
+  fullPage?: boolean;
+  format?: 'png' | 'jpeg';
+  quality?: number;
+  width?: number;
+  height?: number;
+  reset?: boolean;
   x?: number;
   y?: number;
+  toX?: number;
+  toY?: number;
+  button?: 'left' | 'right' | 'middle';
+  count?: number;
   text?: string;
   key?: string;
   url?: string;
+  deltaX?: number;
   deltaY?: number;
   accept?: boolean;
 }

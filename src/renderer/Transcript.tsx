@@ -1,4 +1,5 @@
 import { createContext, Fragment, memo, type ReactNode, type UIEvent, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { AgentMeta, Item } from '../shared/types.ts';
 import { itemKeys } from '../shared/itemKeys.ts';
 import { type Anchor, anchors, boxes, remember, useKept } from './chatMemory.ts';
@@ -11,6 +12,9 @@ import { RuleCallout } from './RuleCallout.tsx';
 import { dotStatus, formatCost, formatDuration, formatElapsed, formatTokens, showWorker, STATUS_LABEL, useNow } from './store.ts';
 import { workerName, workerPath } from './workerName.ts';
 import { lineTone } from './outputTone.ts';
+import { initialStart, shows, transcriptStart } from './transcriptRange.ts';
+import { browserStep } from './browserStep.ts';
+import './browserSteps.css';
 
 type ToolItem = Extract<Item, { kind: 'tool' }>;
 
@@ -158,6 +162,19 @@ interface Place {
   find: (element: HTMLElement) => Restore | 'end' | undefined;
 }
 
+/** Hold a row as newly mounted neighbours trade their estimated heights for real ones. */
+function holdRow(element: HTMLElement, target: HTMLElement, offset?: number): Restore {
+  target.style.contentVisibility = 'visible';
+  return {
+    put: () => {
+      const top = offset ?? (element.clientHeight - target.getBoundingClientRect().height) / 2;
+      element.scrollTop += target.getBoundingClientRect().top - element.getBoundingClientRect().top - top;
+      return false;
+    },
+    done: () => (target.style.contentVisibility = ''),
+  };
+}
+
 /** A transcript is kept by item, as heights off screen are only estimates. */
 function transcriptPlace(memory: string, keys: string[]): Place {
   return {
@@ -167,16 +184,7 @@ function transcriptPlace(memory: string, keys: string[]): Place {
       const anchor = anchors.get(memory);
       // Gone if the transcript got shorter meanwhile; then it follows the end.
       const target = anchor && (element.firstElementChild!.children[keys.indexOf(anchor.key)] as HTMLElement | undefined);
-      if (!target) return;
-      // Skipped content has only an estimated height, maybe too short to hold the offset.
-      target.style.contentVisibility = 'visible';
-      return {
-        put: () => {
-          element.scrollTop += target.getBoundingClientRect().top - element.getBoundingClientRect().top - anchor.offset;
-          return false;
-        },
-        done: () => (target.style.contentVisibility = ''),
-      };
+      if (target) return holdRow(element, target, anchor.offset);
     },
   };
 }
@@ -208,8 +216,18 @@ function useFollow(initially: boolean, place: Place) {
   const pinned = useRef(initially);
   /** Set while the kept place is put back, until it is there or the user takes over: scrolls are then not the user's. */
   const restoring = useRef<Restore>(null);
+  const adjusted = useRef<number | null>(null);
   const latest = useRef(place);
   latest.current = place;
+  const hold = useCallback((target: HTMLElement, offset?: number) => {
+    const element = ref.current!;
+    restoring.current?.done?.();
+    restoring.current = holdRow(element, target, offset);
+    restoring.current.put();
+    pinned.current = atEnd(element);
+    adjusted.current = element.scrollTop;
+    latest.current.note(element, pinned.current);
+  }, []);
   useLayoutEffect(() => {
     const element = ref.current!;
     const found = latest.current.find(element);
@@ -222,6 +240,7 @@ function useFollow(initially: boolean, place: Place) {
       if (!restoring.current) return;
       restoring.current.done?.();
       restoring.current = null;
+      adjusted.current = null;
       pinned.current = atEnd(element);
     };
     for (const type of INPUTS) element.addEventListener(type, finish, { passive: true });
@@ -229,6 +248,7 @@ function useFollow(initially: boolean, place: Place) {
     const observer = new ResizeObserver(() => {
       if (restoring.current) {
         if (restoring.current.put()) finish();
+        else adjusted.current = element.scrollTop;
       } else if (pinned.current) element.scrollTop = element.scrollHeight;
     });
     observer.observe(element);
@@ -242,11 +262,15 @@ function useFollow(initially: boolean, place: Place) {
     };
   }, [place.key]);
   const onScroll = ({ currentTarget: element }: UIEvent<HTMLDivElement>) => {
-    if (restoring.current) return;
+    if (restoring.current) {
+      if (adjusted.current === element.scrollTop) return;
+      restoring.current.done?.();
+      restoring.current = null;
+    }
     pinned.current = atEnd(element);
     latest.current.note(element, pinned.current);
   };
-  return { ref, onScroll };
+  return { scroll: { ref, onScroll }, hold };
 }
 
 /** A box that comes back scrolled as it was left, and does not follow its end. */
@@ -266,7 +290,7 @@ const BoxOwner = createContext('');
 
 /** `slot` tells the boxes of one owner apart. */
 function LiveBox({ live, slot, className = 'live-box', children }: { live: boolean; slot: string; className?: string; children: ReactNode }) {
-  const follow = useFollow(live, boxPlace(`${useContext(BoxOwner)}:${slot}`, live));
+  const { scroll: follow } = useFollow(live, boxPlace(`${useContext(BoxOwner)}:${slot}`, live));
   return (
     <div className={className} {...follow}>
       <div>{children}</div>
@@ -755,8 +779,9 @@ const Tool = memo(function Tool({ item, memory, workers, onDecide, superseded }:
   /** What the user chose by clicking; until then a running call is open and a finished one folded. */
   const [chosen, setChosen] = useKept<boolean | null>(`${memory}:${item.callId}`, null);
   const pending = item.status === 'pending';
-  // A task shows its workers instead.
-  const slow = useSlow(item.status === 'running' && item.name !== 'task');
+  const browser = item.name === 'browser_tab';
+  // A task shows its workers; browser steps keep their details folded until clicked.
+  const slow = useSlow(item.status === 'running' && item.name !== 'task' && !browser);
   const skill = skillRead(item);
   // Runs and the latest checklist stay on show after they finish.
   const stays = item.status !== 'running' && (item.name === 'bash' || item.name === 'eval' || (!!item.todos && !superseded));
@@ -766,20 +791,29 @@ const Tool = memo(function Tool({ item, memory, workers, onDecide, superseded }:
     // The call's own start and its steps'.
     for (const key of runningSince.keys()) if (key === item.callId || key.startsWith(`${item.callId}:`)) runningSince.delete(key);
   }, [item.status, item.callId]);
-  const subject = (item.name === 'edit' && editedFiles(item.args)) || headline(item.args);
+  const subject = browser ? browserStep(item) : (item.name === 'edit' && editedFiles(item.args)) || headline(item.args);
   const line = item.idle ? item.output.trim().split('\n', 1)[0] : workers.length ? '' : subject;
   const tasks = item.todos?.reduce((count, phase) => count + phase.tasks.length, 0);
   const title = tasks !== undefined ? `Todo ${tasks} ${tasks === 1 ? 'task' : 'tasks'}` : item.intent || `${toolTitle(item.name)} ${subject}`;
   return (
-    <div className="tool" data-status={item.status} data-idle={item.idle} data-skill={skill || undefined}>
+    <div className="tool" data-status={item.status} data-idle={item.idle} data-skill={skill || undefined} data-browser={browser || undefined}>
       <button className="tool-head" onClick={() => setChosen(!open)} aria-expanded={open}>
         <span className="tool-mark" role="img" aria-label={TOOL_STATUS[item.status]} title={TOOL_STATUS[item.status]}>
           {toolGlyph(item)}
         </span>
-        <span className="tool-name">{skill ? `Using skill: ${skill}` : toolTitle(item.name)}</span>
-        {/* An open row's card already shows both. */}
-        {!open && item.intent && <span className="tool-intent ellipsis">{item.intent}</span>}
-        {!open && <span className="tool-line">{line}</span>}
+        {browser ? (
+          <span className="browser-step" title={subject}>
+            {item.status === 'error' && <span className="removed">Failed · </span>}
+            {subject}
+          </span>
+        ) : (
+          <>
+            <span className="tool-name">{skill ? `Using skill: ${skill}` : toolTitle(item.name)}</span>
+            {/* An open row's card already shows both. */}
+            {!open && item.intent && <span className="tool-intent ellipsis">{item.intent}</span>}
+            {!open && <span className="tool-line">{line}</span>}
+          </>
+        )}
         <Facts item={item} />
         <Icon name="chevron" />
       </button>
@@ -855,9 +889,6 @@ function Foldable({ text, keptKey }: { text: string; keptKey: string }) {
 
 const NO_WORKERS: AgentMeta[] = [];
 
-/** Whether the item draws anything. */
-const shows = (item: Item) => (item.kind === 'text' ? !!(item.usage || item.text.trim()) : item.kind === 'thinking' ? !!(item.live || item.text.trim()) : true);
-
 interface Props {
   /** Only the orchestrator can draft tasks from replies. */
   onDraft?(draft: { source: string; text: string }): void;
@@ -873,26 +904,58 @@ interface Props {
   running?: boolean;
 }
 
-export function Transcript({ memory, items, workers = NO_WORKERS, parent = 'Orchestrator', onDecide, empty, running, onDraft }: Props) {
-  // Follows the end as items arrive and fold, and as off-screen ones get their real height.
+export function Transcript(props: Props) {
+  return <TranscriptBody key={`${props.memory}:${!!props.items.length}`} {...props} />;
+}
+
+function TranscriptBody({ memory, items, workers = NO_WORKERS, parent = 'Orchestrator', onDecide, empty, running, onDraft }: Props) {
   const keys = useMemo(() => itemKeys(items), [items]);
-  const follow = useFollow(
-    true,
-    transcriptPlace(
-      memory,
-      keys.filter((_, index) => shows(items[index]!)),
-    ),
-  );
+  const [first, setFirst] = useState(() => initialStart(items, keys, anchors.get(memory)?.key));
+  const start = first && first >= items.length ? transcriptStart(items) : first;
+  if (start !== first) setFirst(start);
+  const { rows, visible } = useMemo(() => {
+    const rows: number[] = [];
+    const visible: string[] = [];
+    for (let index = start; index < items.length; index++) {
+      if (!shows(items[index]!)) continue;
+      rows.push(index);
+      visible.push(keys[index]!);
+    }
+    return { rows, visible };
+  }, [items, keys, start]);
+  const { scroll, hold } = useFollow(true, transcriptPlace(memory, visible));
+  const onScroll = (event: UIEvent<HTMLDivElement>) => {
+    scroll.onScroll(event);
+    const element = event.currentTarget;
+    if (!start || !rows.length || element.scrollTop > 240 || atEnd(element)) return;
+    const target = element.firstElementChild!.firstElementChild as HTMLElement;
+    const offset = target.getBoundingClientRect().top - element.getBoundingClientRect().top;
+    flushSync(() => setFirst(transcriptStart(items, start)));
+    hold(target, offset);
+  };
+  useLayoutEffect(() => {
+    if (!onDraft) return;
+    const reveal = (event: Event) => {
+      const source = (event as CustomEvent<string>).detail;
+      const index = keys.indexOf(source);
+      if (index < 0) return;
+      if (index < start) flushSync(() => setFirst(transcriptStart(items, index + 1)));
+      const target = document.getElementById(`origin-${source}`);
+      if (target) hold(target);
+    };
+    document.addEventListener('reveal-message', reveal);
+    return () => document.removeEventListener('reveal-message', reveal);
+  }, [onDraft, keys, start, items, hold]);
   const checklist = items.findLast(item => item.kind === 'tool' && item.todos);
   // A call under way or awaiting approval shows that itself.
   const unheard = running && !items.some(item => item.kind === 'tool' && (item.status === 'running' || item.status === 'pending'));
 
   return (
-    <div className="transcript" {...follow}>
+    <div className="transcript" ref={scroll.ref} onScroll={onScroll}>
       <div className="transcript-inner">
         {items.length === 0 && <p className="faint">{empty}</p>}
-        {items.map((item, index) => {
-          if (!shows(item)) return null;
+        {rows.map(index => {
+          const item = items[index]!;
           const keptKey = `${memory}:${keys[index]}`;
           const origin = onDraft ? `origin-${keys[index]}` : undefined;
           switch (item.kind) {

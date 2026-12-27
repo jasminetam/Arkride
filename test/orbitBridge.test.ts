@@ -223,7 +223,7 @@ test('a control guest prompts, queues, stops and answers; a view guest only watc
   guest.send({ t: 'ui-response', reqId: 1, value: 'B' });
   guest.send({ t: 'ui-response', reqId: 2, value: 'No' });
   guest.send({ t: 'prompt', text: 'Go' });
-  guest.send({ t: 'prompt', text: 'Then', followUp: true });
+  guest.send({ t: 'prompt', text: 'Then', followUp: true, routing: { disabledAccounts: {} } });
   guest.send({ t: 'abort' });
   guest.send({ t: 'prompt', text: 'refuse' });
   assert.deepEqual(await guest.next(), { t: 'error', message: 'Merging files' });

@@ -13,6 +13,14 @@ declare namespace chrome {
       onMessage: Event<(message: string) => void>;
       onDisconnect: Event<() => void>;
     }
+    interface MessageSender {
+      id?: string;
+      frameId?: number;
+      tab?: tabs.Tab;
+    }
+    const id: string;
+    const onMessage: Event<(message: unknown, sender: MessageSender) => void>;
+    function sendMessage(message: object): Promise<unknown>;
     function connect(options: { name: string }): Port;
     function sendNativeMessage(host: string, message: object): Promise<import('../shared/browser.ts').Endpoint>;
     const onConnect: Event<(port: Port) => void>;
@@ -24,6 +32,7 @@ declare namespace chrome {
   }
 
   export namespace sidePanel {
+    function open(options: { tabId: number }): Promise<void>;
     function setPanelBehavior(options: { openPanelOnActionClick: boolean }): Promise<void>;
   }
   export namespace alarms {
@@ -55,14 +64,21 @@ declare namespace chrome {
     function getCurrent(): Promise<Tab | undefined>;
     function query(query: { active?: boolean; lastFocusedWindow?: boolean; windowType?: 'normal' }): Promise<Tab[]>;
     function create(options: { url: string; active: boolean }): Promise<Tab>;
+    function group(options: { tabIds: number } & ({ groupId: number } | { createProperties: { windowId: number } })): Promise<number>;
     function update(tabId: number, options: { url?: string; active?: boolean }): Promise<Tab | undefined>;
     function goBack(tabId: number): Promise<void>;
+    function goForward(tabId: number): Promise<void>;
     function reload(tabId: number): Promise<void>;
     function remove(tabId: number): Promise<void>;
     const onActivated: Event<() => void>;
     const onCreated: Event<() => void>;
-    const onRemoved: Event<() => void>;
-    const onUpdated: Event<() => void>;
+    const onRemoved: Event<(tabId: number) => void>;
+    const onUpdated: Event<(tabId: number, change: { status?: string }) => void>;
+  }
+
+  export namespace tabGroups {
+    function query(options: { windowId: number }): Promise<{ id: number; title?: string }[]>;
+    function update(groupId: number, options: { title: string }): Promise<unknown>;
   }
 
   export namespace windows {
@@ -72,11 +88,12 @@ declare namespace chrome {
 
   export namespace scripting {
     function executeScript<Args extends unknown[], Result>(injection: {
-      target: { tabId: number };
+      target: { tabId: number; allFrames?: boolean; documentIds?: string[] };
       injectImmediately?: boolean;
+      world?: 'MAIN' | 'ISOLATED';
       func: (...args: Args) => Result;
       args?: Args;
-    }): Promise<{ result?: Awaited<Result> | null }[]>;
+    }): Promise<{ frameId: number; documentId: string; result?: Awaited<Result> | null }[]>;
   }
 
   namespace _debugger {

@@ -10,10 +10,8 @@ type PickerProps = { label: string } & (
   | {
       multiple?: false;
       value: ModelChoice;
-      /** Model in use when `value` leaves the choice to omp. */
-      current?: string;
       onChange: (value: ModelChoice) => void;
-      /** Offers "omp default"; a running session cannot go back to it. */
+      /** Offers "omp default" or the field's empty choice. */
       allowDefault: boolean;
       /**
        * A form field: offers only `models`, names the choice of none `none`, and leaves the thinking level to the form.
@@ -67,7 +65,7 @@ export function ModelPicker(props: PickerProps) {
   const [query, setQuery] = useState('');
   /** The provider clicked; null shows the current model's, or every match while searching. */
   const [picked, setPicked] = useState<string | null>(null);
-  const inUse = selected[0]?.model ?? (props.multiple ? undefined : props.current);
+  const inUse = selected[0]?.model;
   const byId = (id: string) => models?.find(model => model.id === id);
   const chosen = inUse ? byId(inUse) : undefined;
   const nameOf = (id: string) => byId(id)?.name ?? id;

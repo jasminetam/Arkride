@@ -29,9 +29,9 @@ function Description({ item }: { item: OpenItem }) {
 }
 
 function showSource(source: string) {
+  document.dispatchEvent(new CustomEvent('reveal-message', { detail: source }));
   const element = document.getElementById(`origin-${source}`);
   if (!element) return notify('The original message is no longer in this transcript.');
-  element.scrollIntoView({ block: 'center' });
   element.focus({ preventScroll: true });
 }
 

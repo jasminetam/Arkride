@@ -37,6 +37,8 @@
     "start": "npm run build && electron .",
     "check": "tsc --noEmit",
     "test": "node --test \"test/*.test.ts\"",
+    "ui:capture": "electron scripts/uiCapture.cjs",
+    "ui:compare": "node scripts/uiCompare.mjs",
     "dist": "npm run build && node scripts/dist.mjs",
     "dist:public": "npm run build && node scripts/dist.mjs --public",
     "format": "prettier --write .",

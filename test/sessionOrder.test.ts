@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { finalizable, mergedSessions, sidebarSessions } from '../src/renderer/sessionOrder.ts';
+import { finalizable, mergedSessions, sidebarActivity, sidebarSessions } from '../src/renderer/sessionOrder.ts';
 import type { SessionInfo } from '../src/shared/types.ts';
 
 function session(id: string, updatedAt: number, overrides: Partial<SessionInfo> = {}): SessionInfo {
@@ -51,6 +51,54 @@ test('finalized sessions and those being merged are ticked, not the merge sessio
     session('plain', 5),
   ]);
   assert.deepEqual(Object.fromEntries(merged), { done: 'Finalized', source: 'Being merged', saving: 'Being merged' });
+});
+
+test('sidebar activity lists each session once across projects, newest first, without changing project input', () => {
+  const workerOnly = session('worker', 2, { status: 'completed', running: true, completedAt: 1 });
+  const waiting = session('waiting', 5, { projectId: 'q', status: 'waiting' });
+  const running = session('running', 3, { status: 'running' });
+  const question = session('question', 1, { status: 'waiting', running: true, needsInput: true });
+  const review = session('review', 4, { projectId: 'q', needsInput: true, completedAt: 3 });
+  const entries = [workerOnly, question, waiting, running, review, session('idle', 6), session('failed', 7, { status: 'failed' }), session('aborted', 8, { status: 'aborted' })];
+  const before = structuredClone(entries);
+  assert.deepEqual(sidebarActivity(entries), {
+    active: [waiting, running, workerOnly],
+    needsInput: [review, question],
+    unread: [],
+    completed: [],
+  });
+  assert.deepEqual(entries, before);
+});
+
+test('unread shortcuts follow input and active work, then return to recent completions when read', () => {
+  const question = session('question', 1, { needsInput: true, running: true });
+  const worker = session('worker', 2, { running: true });
+  const done = session('done', 3, { completedAt: 3 });
+  const failed = session('failed', 4, { projectId: 'q', status: 'failed' });
+  const entries = [question, worker, done, failed];
+  assert.deepEqual(sidebarActivity(entries, ['question', 'worker', 'done', 'failed', 'removed']), {
+    active: [worker],
+    needsInput: [question],
+    unread: [failed, done],
+    completed: [],
+  });
+  assert.deepEqual(sidebarActivity(entries, ['failed']).completed, [done]);
+});
+
+test('idle sessions are ranked by successful turn time, not later edits', () => {
+  const edited = session('edited', 10, { completedAt: 1 });
+  const recent = session('recent', 3, { completedAt: 3 });
+  const done = session('done', 2, { status: 'completed' });
+  assert.deepEqual(sidebarActivity([edited, done, recent, session('idle', 11)]).completed, [recent, done, edited]);
+});
+
+test('recently completed keeps the five newest completions across all projects', () => {
+  const entries = [2, 6, 3, 1, 5, 4].map(time => session(`done-${time}`, time, { projectId: time % 2 ? 'p' : 'q', status: 'completed' }));
+  const { completed } = sidebarActivity(entries);
+  assert.deepEqual(
+    completed.map(entry => entry.id),
+    ['done-6', 'done-5', 'done-4', 'done-3', 'done-2'],
+  );
 });
 
 test('only affected sessions move down, including a source listed before its merge owner', () => {

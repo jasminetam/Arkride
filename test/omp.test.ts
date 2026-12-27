@@ -502,6 +502,123 @@ async function fakeSession(t: TestContext, replies: Record<string, object> = {},
   return { session, sent, receive, folder, spawned, spawnedIn, record, host, exit: () => exit() };
 }
 
+const overflow = {
+  type: 'prompt_result',
+  status: 'error',
+  sessionSettled: true,
+  error: { message: '400 maximum context length is 65536 tokens; prompt (65581 tokens) + max tokens (1024) exceeds the context (param=context_length_exceeded)' },
+};
+
+const oversizedHandoff = 'Handoff failed: Handoff input does not fit maya/qwen4-35b-a3b: at least 64454 prompt tokens leave no room for output in its 65536-token window';
+
+for (const [before, after] of [
+  [70, 70],
+  [98, 75],
+] as const) {
+  test(`a handoff that cannot fit resumes locally after shaking to ${after}%`, async t => {
+    const replies: Record<string, object> = {
+      handoff: ({ id }: { id: string }) => [{ type: 'response', id, success: false, error: oversizedHandoff }],
+    };
+    const { receive, sent, session } = await fakeSession(t, replies);
+    const stats = (percent: number) => ({ cost: 0, tokens: { input: 0, output: 0, cacheWrite: 0 }, contextUsage: { percent, contextWindow: 65536 } });
+    replies.prompt = ({ id, message }: { id: string; message: string }) => {
+      replies.get_session_stats = stats(message === '/shake' ? before : after);
+      return [{ type: 'session_settled' }, { type: 'response', id, success: true, data: { agentInvoked: false } }];
+    };
+    await receive({ ...overflow, error: { message: oversizedHandoff } });
+    const commands = sent.map(c => c.message ?? c.type).filter(name => ['/shake', '/shake thinking', 'handoff', 'resume'].includes(name));
+    assert.deepEqual(commands, before === after ? ['/shake', 'resume'] : ['/shake', '/shake thinking', 'resume']);
+    assert.equal(session.status, 'running');
+    assert.equal(session.record.completedAt, null);
+    await receive({ type: 'agent_start' });
+    await receive({ type: 'message_end', message: { role: 'assistant', content: 'Done', stopReason: 'stop' } });
+    await receive({ type: 'session_settled' });
+    assert.equal(session.record.completedAt, session.record.updatedAt);
+  });
+}
+
+test('a context overflow hands off and resumes once without replaying the prompt', async t => {
+  const replies: Record<string, object> = {};
+  const { receive, sent, session } = await fakeSession(t, replies);
+  replies.prompt = { agentInvoked: false };
+  replies.get_session_stats = { cost: 0, tokens: { input: 0, output: 0, cacheWrite: 0 }, contextUsage: { percent: 98 } };
+  await receive(overflow);
+  await receive({ type: 'session_settled' });
+  const commands = sent.filter(c => ['prompt', 'handoff', 'resume'].includes(c.type)).map(c => c.message ?? c.type);
+  assert.deepEqual(commands, ['Go', '/shake', '/shake thinking', 'handoff', 'resume']);
+  assert.equal(session.status, 'running');
+  await receive({ type: 'agent_start' });
+  await receive(overflow);
+  assert.equal(session.status, 'failed');
+  assert.equal(session.record.completedAt, null);
+  assert.equal(sent.filter(c => c.type === 'handoff').length, 1);
+});
+
+test('stopping during a context trim prevents further recovery and leaves no completion', async t => {
+  const replies: Record<string, object> = {};
+  const { receive, sent, session } = await fakeSession(t, replies);
+  replies.prompt = () => [];
+  await receive(overflow);
+  const trim = sent.find(c => c.message === '/shake')!;
+  await session.abort();
+  await receive({ type: 'response', id: trim.id, success: true, data: { agentInvoked: false } });
+  assert.equal(
+    sent.some(c => c.message === '/shake thinking' || c.type === 'handoff' || c.type === 'resume'),
+    false,
+  );
+  assert.equal(session.status, 'idle');
+  assert.equal(session.record.completedAt, null);
+});
+
+test('stopping during a handoff prevents a late resume', async t => {
+  const replies: Record<string, object> = { handoff: () => [], get_session_stats: { cost: 0, tokens: { input: 0, output: 0, cacheWrite: 0 } } };
+  const { receive, sent, session } = await fakeSession(t, replies);
+  replies.prompt = { agentInvoked: false };
+  await receive(overflow);
+  const handoff = sent.find(c => c.type === 'handoff')!;
+  await session.abort();
+  await receive({ type: 'response', id: handoff.id, success: true, data: {} });
+  assert.equal(
+    sent.some(c => c.type === 'resume'),
+    false,
+  );
+  assert.equal(session.status, 'idle');
+});
+
+test('a failed handoff never resumes the overflowing context', async t => {
+  const replies: Record<string, object> = {
+    get_session_stats: { cost: 0, tokens: { input: 0, output: 0, cacheWrite: 0 } },
+    handoff: ({ id }: { id: string }) => [{ type: 'response', id, success: false, error: oversizedHandoff }],
+  };
+  const { receive, sent, session } = await fakeSession(t, replies);
+  replies.prompt = { agentInvoked: false };
+  await receive({ ...overflow, sessionSettled: false });
+  assert.equal(
+    sent.some(c => c.type === 'handoff'),
+    false,
+  );
+  await receive({ type: 'session_settled' });
+  assert.equal(
+    sent.some(c => c.type === 'handoff'),
+    true,
+  );
+  assert.equal(
+    sent.some(c => c.type === 'resume'),
+    false,
+  );
+  assert.equal(session.status, 'failed');
+  assert.equal(session.record.completedAt, null);
+});
+
+test('a successful answer records completion when the session settles back to idle', async t => {
+  const { session, receive } = await fakeSession(t);
+  await receive({ type: 'message_end', message: { role: 'assistant', content: 'Done', stopReason: 'stop' } });
+  assert.equal(session.record.completedAt, null);
+  await receive({ type: 'session_settled' });
+  assert.equal(session.status, 'idle');
+  assert.equal(session.record.completedAt, session.record.updatedAt);
+});
+
 test('pet handoffs require successful workers and completion requires a settled final answer', async t => {
   const { host, receive } = await fakeSession(t);
   const cues: string[] = [];

@@ -21,6 +21,7 @@ async function initialize() {
   await Promise.all([tools.init(), initTabIds()]);
   tabs = watchTabs();
   tabs.subscribe(publish);
+  tools.subscribeActivity(activity => broadcast({ activity }));
   const stored = await chrome.storage.local.get('profileSecret');
   const secret = typeof stored.profileSecret === 'string' ? stored.profileSecret : crypto.randomUUID();
   if (!stored.profileSecret) {
@@ -75,7 +76,7 @@ async function discover() {
     bridge.onPush(push => broadcast({ push }));
     subscribePanels();
     publish();
-    broadcast({ ready: true });
+    broadcast({ ready: true, activity: tools.currentActivity() });
   } catch (error) {
     offline(error instanceof RejectedError ? 'Approve this profile in Settings → omp on the desktop.' : 'Open Arkride desktop and enable browser access in Settings → omp.');
   } finally {
@@ -104,11 +105,19 @@ chrome.runtime.onConnect.addListener(port => {
     panels.delete(post);
     if (!panels.size) subscribePanels();
   });
-  if (connection) post({ ready: true, state: state() });
+  if (connection) post({ ready: true, state: state(), activity: tools.currentActivity() });
   else {
     post({ offline: reason, name });
     void discover();
   }
+});
+chrome.runtime.onMessage.addListener((message, sender) => {
+  const tabId = sender.tab?.id;
+  if (sender.id !== chrome.runtime.id || sender.frameId !== 0 || tabId === undefined || !tools.controlOn() || !tools.isWorkingOn(tabId)) return;
+  if (!message || typeof message !== 'object' || !('arkrideActivity' in message)) return;
+  if (message.arkrideActivity === 'stop') tools.setControl(false);
+  // Opening the panel needs the click's user gesture, before any await.
+  if (message.arkrideActivity === 'open') void chrome.sidePanel.open({ tabId }).catch(() => chrome.runtime.openOptionsPage());
 });
 void chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 chrome.runtime.onStartup.addListener(discover);
