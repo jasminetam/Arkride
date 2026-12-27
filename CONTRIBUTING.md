@@ -36,6 +36,19 @@ $env:ARKRIDE_DATA = "$env:TEMP\arkride-dev"; npm start
 | `npm run dist`        | Installers for your own machine, which a running Arkride can update to  |
 | `npm run dist:public` | Installers to give away, without your local folders                     |
 
+## Compare the Windows and macOS interface
+
+On each platform, set `ARKRIDE_DATA` to a temporary folder as above. Use the same revision on both machines and run:
+
+```sh
+npm run build
+npm run ui:capture
+```
+
+Each capture writes six screenshots and a JSON report to `ui-results/`. Set `ARKRIDE_UI_OUTPUT` to change the capture folder. CI also saves these files in the `ui-windows-latest` and `ui-macos-latest` artifacts.
+
+Put `win32.json` and `darwin.json` together in `ui-results/` and run `npm run ui:compare`, or use `npm run ui:compare -- <directory>` for another folder. The comparison checks layout and styles, not pixels. Review the matching PNGs side by side for visual differences.
+
 ## Layout
 
 | Folder          | Contents                                                               |
@@ -45,7 +58,7 @@ $env:ARKRIDE_DATA = "$env:TEMP\arkride-dev"; npm start
 | `src/shared`    | Types, commands and limits used on both sides                          |
 | `src/extension` | Chrome and Edge side panel                                             |
 | `test`          | Tests                                                                  |
-| `scripts`       | Build stamp and packaging                                              |
+| `scripts`       | Build stamp, packaging and interface checks                            |
 
 ## Issues
 
