@@ -701,9 +701,15 @@ test('an isolated session works in its copy and is told to leave the original fo
   assert.doesNotMatch(promptOf(shared.spawned[0]!), /## Isolated copy/);
 });
 
+// Register inside isolate, after fakeSession's shutdown hook. Git can still be releasing its cwd on Windows.
+async function sessionCopy(t: TestContext) {
+  const folder = await mkdtemp(join(tmpdir(), 'arkride-copy-'));
+  t.after(() => rm(folder, { recursive: true, force: true, maxRetries: 10 }));
+  return { folder, cwd: folder };
+}
+
 test('a finalized session asks for a new copy at its next prompt and works there', async t => {
-  const copy = await mkdtemp(join(tmpdir(), 'arkride-copy-'));
-  t.after(() => rm(copy, { recursive: true, force: true, maxRetries: 10 }));
+  let copy: string | undefined;
   const asked: string[] = [];
   const { spawned, spawnedIn, folder } = await fakeSession(
     t,
@@ -712,7 +718,8 @@ test('a finalized session asks for a new copy at its next prompt and works there
       isolated: true,
       async isolate(session) {
         asked.push(session.record.id);
-        session.record.workspace = { folder: copy, cwd: copy };
+        session.record.workspace = await sessionCopy(t);
+        copy = session.record.workspace.cwd;
       },
     },
   );
@@ -2077,8 +2084,6 @@ test('both roles are shown a block of three ideas in the form Arkride reads', as
 });
 
 test('a merge session offers its tool, and holds what finish lists until its run ends', async t => {
-  const copy = await mkdtemp(join(tmpdir(), 'arkride-copy-'));
-  t.after(() => rm(copy, { recursive: true, force: true, maxRetries: 10 }));
   const merge = { sources: ['a'], taken: {} };
   const { session, sent, receive, spawned, host } = await fakeSession(
     t,
@@ -2087,7 +2092,7 @@ test('a merge session offers its tool, and holds what finish lists until its run
       isolated: true,
       async isolate(created) {
         created.record.merge = merge;
-        created.record.workspace = { folder: copy, cwd: copy };
+        created.record.workspace = await sessionCopy(t);
       },
     },
   );

@@ -24,14 +24,18 @@
 .brand {
   display: flex; align-items: center; gap: 8px; min-width: max-content; flex: none; font-weight: 700; color: var(--accent);
 }
-/* Share the space left by the traffic lights between the three gaps around the logo and name.
-   Keep 40px for the toggle and its trailing gap, and 66px for the logo and name. */
+/* Reserve 40px for the toggle and its trailing gap, even when zoom enlarges the traffic-light inset. */
 .app:not([data-sidebar=hidden]) .brand {
   --space: max(0px, (var(--side) - var(--inset) - 106px) / 3);
+  container: brand / inline-size; min-width: 0;
   --before: min(16px, var(--space));
   --after: min(12px, var(--space));
   margin-left: calc(var(--before) - 16px); margin-right: calc(var(--after) - 12px);
   width: calc(var(--side) - var(--inset) - 40px - var(--before) - var(--after)); gap: min(8px, var(--space));
+}
+@container brand (width < 80px) {
+  .brand > span { display: none; }
+  .brand > img { margin-inline: auto; }
 }
 /* At the sidebar's right end. */
 .sidebar-toggle { app-region: no-drag; color: var(--muted); }
