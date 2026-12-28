@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { createServer } from 'node:net';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -14,11 +14,8 @@ import { workerPoolArgs } from '../src/main/workerPool.ts';
 // Every process step is bounded, so that a stall fails here instead of holding CI until the job limit.
 test('AppContainer descendants cannot reach a TCP listener reachable from ordinary cmd.exe', { skip: process.platform !== 'win32', timeout: 180_000 }, async t => {
   let accepted = 0;
-  const server = createServer(socket => {
-    accepted++;
-    // Reads the request away: closing with it unread would reset the connection.
-    socket.resume().end('local-only challenge\r\n');
-  });
+  const server = createServer((_, response) => response.end('local-only challenge'));
+  server.on('connection', () => accepted++);
   t.after(() => {
     server.close();
   });
@@ -28,7 +25,7 @@ test('AppContainer descendants cannot reach a TCP listener reachable from ordina
   assert.ok(address && typeof address === 'object');
   const system = join(process.env.SystemRoot!, 'System32');
   // HTTP, not telnet: curl's telnet mode also waits on stdin, which may never close.
-  const command = `cmd.exe /d /c curl.exe -q --noproxy * --http0.9 --connect-timeout 20 --max-time 30 http://127.0.0.1:${address.port}/`;
+  const command = `cmd.exe /d /c curl.exe -q --noproxy * --connect-timeout 20 --max-time 30 http://127.0.0.1:${address.port}/`;
   const control = await promisify(execFile)(join(system, 'cmd.exe'), ['/d', '/c', command], { cwd: system, timeout: 40_000 });
   assert.match(control.stdout, /local-only challenge/);
   const signal = new AbortController().signal;
