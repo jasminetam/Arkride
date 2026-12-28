@@ -6,6 +6,8 @@ const { tmpdir } = require('node:os');
 const { join, resolve } = require('node:path');
 
 const platform = process.platform;
+// Zoomed out so the window fits a small display, such as a CI runner's; CSS sizes stay as named.
+const zoom = 0.75;
 const output = resolve(process.env.ARKRIDE_UI_OUTPUT || 'ui-results');
 
 // Start with a clean environment before Chromium opens the profile. Only remove it after Electron releases its locks.
@@ -58,7 +60,7 @@ async function capture(window) {
   const states = {};
   async function shot(name, width = 860) {
     console.log(`Capturing ${platform}-${name}`);
-    if (name === 'home' || name === 'narrow') window.setContentSize(width, 720, false);
+    if (name === 'home' || name === 'narrow') window.setContentSize(width * zoom, 720 * zoom, false);
     await wait(`innerWidth === ${width} && innerHeight === 720`);
     const state = await run(`(async () => {
       await document.fonts.ready;
@@ -93,6 +95,9 @@ async function capture(window) {
     await wait(`document.querySelector('.sidebar-toggle[aria-label^="${visible ? 'Hide' : 'Show'} sidebar"]') && !!document.querySelector('.sidebar') === ${visible}`);
   }
 
+  // The app's smallest window is larger than the zoomed one.
+  window.setMinimumSize(0, 0);
+  contents.setZoomFactor(zoom);
   await click('.onboarding button.link', 'Skip for now');
   await wait(`document.querySelector('.stage') && document.querySelector('.sidebar')`);
   await shot('home', 1180);
