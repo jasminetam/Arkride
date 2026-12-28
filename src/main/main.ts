@@ -64,6 +64,7 @@ import { Store } from './store.ts';
 import { codeChanged, installUpdate, newerBuild, readStamp, rebuild, updateMode } from './update.ts';
 import { forLog, OpenWebUI } from './webui.ts';
 import { type Applied, type Workspace, Workspaces } from './workspace.ts';
+import { cleanStaleTemp } from './tempCleanup.ts';
 import { type ArchivedProject, findArchived } from './archive.ts';
 import { boardTools } from './boardTools.ts';
 import { Dispatch, lastAnswer } from './dispatch.ts';
@@ -477,6 +478,14 @@ function requireIdle(matches: (entry: { id: string; projectId: string }) => bool
 async function dropSessions(matches: (entry: { id: string; projectId: string }) => boolean, projects = store.data.projects) {
   requireIdle(matches);
   const dropped = store.data.sessions.filter(matches);
+  for (const { id, projectId, workspace } of dropped) {
+    if (workspace?.folder !== workspaces.folderOf(id)) continue;
+    try {
+      workspaces.markRemoval(projectId, id);
+    } catch (error) {
+      appendLog(store.folder, forLog(`Could not record removal of session ${id}: ${(error as Error).message}`));
+    }
+  }
   store.data.sessions = store.data.sessions.filter(entry => !matches(entry));
   changed();
   await Promise.all(
@@ -1650,10 +1659,9 @@ function restoreWorkspaces() {
       appendLog(store.folder, forLog(`Dispatch stopped: ${error.message}`));
     });
   }, 2000);
-  for (const { id, projectId, isolated, workspace } of store.data.sessions) {
-    const project = isolated && !workspace && existsSync(workspaces.folderOf(id)) && store.data.projects.find(entry => entry.id === projectId);
-    if (project) void removeWorkspace(project, id);
-  }
+  void cleanStaleTemp().catch((error: Error) => appendLog(store.folder, forLog(`Could not clean temporary files: ${error.message}`)));
+  const failed = (error: Error) => appendLog(store.folder, forLog(`Could not clean workspaces: ${error.message}`));
+  void workspaces.cleanup(store, failed).catch(failed);
   // One at a time: each runs git over a whole copy.
   void (async () => {
     for (const { id, workspace } of store.data.sessions) if (workspace) await readChanges(id);

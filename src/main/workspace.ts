@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs, { existsSync } from 'node:fs';
-import { copyFile, lstat, mkdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import type { Project, WorkspaceFile, WorkspaceReview } from '../shared/types.ts';
+import type { SessionRecord } from './session.ts';
 
 export interface Workspace {
   /** Root of the worktree. */
@@ -218,6 +219,44 @@ async function removeTree(folder: string) {
   }
 }
 
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const SHADOW = new RegExp(`^(${UUID})\\.git$`);
+const RECEIPT = new RegExp(`^remove-(${UUID})-(${UUID})-\\d+-\\d+-\\d+$`);
+
+type Owners = {
+  projects: ProjectRef[];
+  sessions: Pick<SessionRecord, 'id' | 'projectId' | 'workspace' | 'finalized' | 'sessionFile' | 'forkFrom'>[];
+  archived: { project: ProjectRef; sessions: Owners['sessions'] }[];
+};
+
+function identity(folder: string) {
+  const entry = fs.lstatSync(folder, { bigint: true, throwIfNoEntry: false });
+  return entry?.isDirectory() && entry.ino ? `${entry.dev}-${entry.ino}-${entry.birthtimeNs}` : undefined;
+}
+
+/** Reject unknown layouts, including reftables, packed refs, and detached HEADs. Never run git in a discovered directory. */
+async function unusedShadow(folder: string) {
+  const names = await readdir(folder, { withFileTypes: true });
+  const files = ['config', 'description', 'HEAD', 'index'];
+  const directories = ['branches', 'hooks', 'info', 'objects', 'refs', 'worktrees'];
+  if (names.some(entry => !(entry.isFile() ? files.includes(entry.name) : entry.isDirectory() && directories.includes(entry.name)))) return false;
+  if (!['HEAD', 'config', 'info', 'objects', 'refs'].every(name => names.some(entry => entry.name === name))) return false;
+  const info = join(folder, 'info');
+  const signatures = await readdir(info, { withFileTypes: true });
+  if (signatures.length !== 2 || signatures.some(entry => !entry.isFile() || !['attributes', 'exclude'].includes(entry.name))) return false;
+  if ((await readFile(join(info, 'attributes'), 'utf8')) !== ATTRIBUTES || (await readFile(join(info, 'exclude'), 'utf8')) !== EXCLUDE) return false;
+  if (!/^ref: refs\/heads\/\S+\n$/.test(await readFile(join(folder, 'HEAD'), 'utf8'))) return false;
+  if (!/^\s*bare = true$/m.test(await readFile(join(folder, 'config'), 'utf8'))) return false;
+  for (const name of ['worktrees', 'branches', 'hooks', 'objects', 'refs']) {
+    if (!names.some(entry => entry.name === name)) continue;
+    for await (const child of await fs.promises.opendir(join(folder, name), { recursive: true })) {
+      if (name === 'worktrees' || child.name.endsWith('.lock') || child.isSymbolicLink()) return false;
+      if (!child.isDirectory() && (!child.isFile() || name === 'refs' || name === 'branches')) return false;
+    }
+  }
+  return true;
+}
+
 /** Isolated copies of projects, as git worktrees under one folder. */
 export class Workspaces {
   #folder: string;
@@ -239,6 +278,72 @@ export class Workspaces {
   /** Where the copy of `sessionId` is, whether or not it exists. */
   folderOf(sessionId: string) {
     return join(this.#folder, createHash('sha256').update(sessionId).digest('hex').slice(0, 12));
+  }
+
+  /** Before dropping a record, remember exactly which directory the user discarded, never a path from a file. */
+  markRemoval(projectId: string, sessionId: string) {
+    if (!fs.lstatSync(this.#folder, { throwIfNoEntry: false })?.isDirectory()) return;
+    const key = identity(this.folderOf(sessionId));
+    const name = `remove-${projectId}-${sessionId}-${key}`;
+    if (!RECEIPT.test(name)) return;
+    const file = join(this.#folder, name);
+    if (!existsSync(file)) fs.writeFileSync(file, '', { flag: 'wx' });
+    return file;
+  }
+
+  #owned(data: Owners, folder: string, projectId: string, sessionId?: string) {
+    const folderKey = folder.toLowerCase();
+    const canonical = fs.realpathSync.native(folder).toLowerCase();
+    const overlaps = (path: string) => {
+      if (!isAbsolute(path)) return true;
+      const pathKey = resolve(path).toLowerCase();
+      if (folderKey === pathKey || inside(folderKey, pathKey) || inside(pathKey, folderKey)) return true;
+      const target = existsSync(path) ? fs.realpathSync.native(path).toLowerCase() : pathKey;
+      return canonical === target || inside(canonical, target) || inside(target, canonical);
+    };
+    const projectOwns = (project: ProjectRef) => !project.id || (!sessionId && project.id.toLowerCase() === projectId) || overlaps(project.path);
+    const sessionOwns = (record: Owners['sessions'][number]) => {
+      if (!record.id || !record.projectId || (!sessionId && (record.projectId.toLowerCase() === projectId || record.id.toLowerCase() === projectId))) return true;
+      if (sessionId && this.folderOf(record.id) === folder && !(record.id === sessionId && record.projectId === projectId && record.finalized === true && !record.workspace)) return true;
+      if (record.workspace !== undefined && (!record.workspace || overlaps(record.workspace.folder) || overlaps(record.workspace.cwd))) return true;
+      return (record.sessionFile && overlaps(record.sessionFile)) || (record.forkFrom && overlaps(record.forkFrom));
+    };
+    return data.projects.some(projectOwns) || data.sessions.some(sessionOwns) || data.archived.some(entry => projectOwns(entry.project) || entry.sessions.some(sessionOwns));
+  }
+
+  /** Queue only startup leftovers, before any new session can start or drop its copy. */
+  async cleanup({ folder: home, damaged, data }: { folder: string; damaged?: string; data: Owners }, report: (error: Error) => void) {
+    const file = join(home, 'arkride.json');
+    if (damaged || !identity(home) || !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() || existsSync(`${file}.new`)) return;
+    if (!Array.isArray(data.projects) || !Array.isArray(data.sessions) || !Array.isArray(data.archived)) return;
+    const root = identity(this.#folder);
+    if (!root) return;
+    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    let previous = Promise.resolve();
+    for (const name of fs.readdirSync(this.#folder)) {
+      const match = SHADOW.exec(name) ?? RECEIPT.exec(name);
+      if (!match) continue;
+      const [, projectId, sessionId] = match;
+      const folder = sessionId ? this.folderOf(sessionId) : join(this.#folder, name);
+      const prior = previous;
+      previous = this.#serial(projectId, async () => {
+        await prior;
+        const key = identity(folder);
+        if (!key || (!sessionId && fs.lstatSync(folder).mtimeMs >= cutoff)) return;
+        if (this.#owned(data, folder, projectId, sessionId)) return;
+        if (sessionId) {
+          const marker = fs.lstatSync(join(this.#folder, name));
+          if (!marker.isFile() || marker.size || !name.endsWith(`-${key}`)) return;
+        } else {
+          if (!(await unusedShadow(folder))) return;
+          if (fs.lstatSync(folder).mtimeMs >= cutoff || this.#owned(data, folder, projectId)) return;
+        }
+        if (identity(this.#folder) !== root || identity(folder) !== key || !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
+        await rmTree(folder, { recursive: true, force: true });
+        if (sessionId) await rm(join(this.#folder, name), { force: true });
+      }).catch(report);
+    }
+    await previous;
   }
 
   /** Hands over the tree of what is on disk now, staged through a throwaway index so the real one is left alone. */
@@ -559,7 +664,11 @@ export class Workspaces {
   /** Deletes the copy and its ref; fine when they are gone already. Without `workspace`, what `folderOf` holds. */
   remove(project: ProjectRef, sessionId: string, workspace?: Workspace): Promise<void> {
     const folder = this.folderOf(sessionId);
-    return this.#serial(project.id, () => this.#drop(project, sessionId, workspace ?? { folder, cwd: folder }));
+    return this.#serial(project.id, async () => {
+      const receipt = !workspace || workspace.folder === folder ? this.markRemoval(project.id, sessionId) : undefined;
+      await this.#drop(project, sessionId, workspace ?? { folder, cwd: folder });
+      if (receipt) await rm(receipt, { force: true });
+    });
   }
 
   /** Deletes what Arkride kept for a project that was removed. */

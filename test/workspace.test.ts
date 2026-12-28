@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -375,6 +376,101 @@ for (const isGit of [true, false]) {
     });
   });
 }
+
+function cleanupFixture() {
+  const { data, path, workspaces } = setup(false);
+  const store: Parameters<Workspaces['cleanup']>[0] = { folder: dirname(data), data: { projects: [], sessions: [], archived: [] } };
+  write(store.folder, 'arkride.json', JSON.stringify(store.data));
+  const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+  const shadow = (id: string, extra?: string) => {
+    const folder = join(data, `${id}.git`);
+    write(folder, 'info/attributes', '* -text -filter -ident !working-tree-encoding\n');
+    write(folder, 'info/exclude', 'node_modules/\n.venv/\nvenv/\n__pycache__/\n');
+    write(folder, 'config', '[core]\n\tbare = true\n');
+    write(folder, 'HEAD', 'ref: refs/heads/main\n');
+    mkdirSync(join(folder, 'objects'));
+    mkdirSync(join(folder, 'refs'));
+    if (extra) write(folder, extra, 'keep');
+    utimesSync(folder, old, old);
+    return folder;
+  };
+  return { data, path, workspaces, store, old, shadow, clean: () => workspaces.cleanup(store, assert.fail) };
+}
+
+test('startup deletes only old, unused Arkride shadows outside all active and archived ownership', async () => {
+  const { path, store, shadow, clean } = cleanupFixture();
+  const orphan = shadow(randomUUID());
+  const archived = { id: randomUUID(), path };
+  const active = { id: randomUUID(), path };
+  const detached = randomUUID();
+  const nested = shadow(randomUUID());
+  const keep = [shadow(active.id), shadow(archived.id), shadow(detached), nested, shadow('not-a-project')];
+  store.data.projects.push(active);
+  store.data.sessions.push({ id: randomUUID(), projectId: detached });
+  store.data.archived.push({ project: archived, sessions: [{ id: randomUUID(), projectId: archived.id, workspace: { folder: nested, cwd: nested } }] });
+  for (const extra of ['index.lock', 'objects/pack/archive.lock', 'worktrees/old/gitdir', 'refs/arkride/base', 'packed-refs', 'info/attributes', 'other.txt']) keep.push(shadow(randomUUID(), extra));
+  const recent = shadow(randomUUID());
+  utimesSync(recent, new Date(), new Date());
+  await clean();
+  assert.equal(existsSync(orphan), false);
+  for (const folder of [...keep, recent]) assert.ok(existsSync(folder), folder);
+});
+
+test('cleanup skips missing, damaged and linked storage and linked shadow candidates', async () => {
+  const { data, path, store, shadow, clean } = cleanupFixture();
+  const orphan = shadow(randomUUID());
+  store.damaged = 'damaged';
+  await clean();
+  assert.ok(existsSync(orphan));
+  delete store.damaged;
+  rmSync(join(store.folder, 'arkride.json'));
+  await clean();
+  assert.ok(existsSync(orphan));
+  write(store.folder, 'arkride.json', JSON.stringify(store.data));
+  const moved = join(path, 'outside.git');
+  renameSync(orphan, moved);
+  symlinkSync(moved, orphan, 'junction');
+  await clean();
+  assert.ok(existsSync(orphan));
+  assert.ok(existsSync(moved));
+  renameSync(data, join(path, 'moved'));
+  symlinkSync(join(path, 'moved'), data, 'junction');
+  const linked = shadow(randomUUID());
+  await clean();
+  assert.ok(existsSync(linked));
+});
+
+test('interrupted discards retry only the marked copy, never a reused path or an owned or merely old copy', async () => {
+  const { workspaces, store, old, path, clean } = cleanupFixture();
+  const project = { id: randomUUID(), path };
+  const discarded = () => {
+    const id = randomUUID();
+    const folder = workspaces.folderOf(id);
+    write(folder, 'work', 'discarded');
+    workspaces.markRemoval(project.id, id);
+    return { id, folder };
+  };
+  const orphan = discarded();
+  const kept = discarded();
+  store.data.archived.push({ project, sessions: [{ id: kept.id, projectId: project.id }] });
+  const live = discarded();
+  store.data.sessions.push({ id: live.id, projectId: project.id, workspace: { folder: live.folder, cwd: live.folder } });
+  const finalized = discarded();
+  store.data.sessions.push({ id: finalized.id, projectId: project.id, finalized: true });
+  const reused = discarded();
+  renameSync(reused.folder, `${reused.folder}-original`);
+  write(reused.folder, 'work', 'replacement');
+  const unmarked = workspaces.folderOf(randomUUID());
+  write(unmarked, 'work', 'unique');
+  utimesSync(unmarked, old, old);
+  await clean();
+  assert.equal(existsSync(orphan.folder), false);
+  assert.equal(read(kept.folder, 'work'), 'discarded');
+  assert.equal(read(live.folder, 'work'), 'discarded');
+  assert.equal(existsSync(finalized.folder), false);
+  assert.equal(read(reused.folder, 'work'), 'replacement');
+  assert.equal(read(unmarked, 'work'), 'unique');
+});
 
 test('Electron deletes a copy that Electron was installed in', async () => {
   const { data, project, create } = setup(false);
