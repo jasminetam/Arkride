@@ -11,11 +11,13 @@ import { promisify } from 'node:util';
 import { sandboxCommand } from '../src/main/networkSandbox.ts';
 import { workerPoolArgs } from '../src/main/workerPool.ts';
 
-test('AppContainer descendants cannot reach a TCP listener reachable from ordinary cmd.exe', { skip: process.platform !== 'win32' }, async t => {
+// Every process step is bounded, so that a stall fails here instead of holding CI until the job limit.
+test('AppContainer descendants cannot reach a TCP listener reachable from ordinary cmd.exe', { skip: process.platform !== 'win32', timeout: 180_000 }, async t => {
   let accepted = 0;
   const server = createServer(socket => {
     accepted++;
-    socket.end('local-only challenge\r\n');
+    // Reads the request away: closing with it unread would reset the connection.
+    socket.resume().end('local-only challenge\r\n');
   });
   t.after(() => {
     server.close();
@@ -25,8 +27,9 @@ test('AppContainer descendants cannot reach a TCP listener reachable from ordina
   const address = server.address();
   assert.ok(address && typeof address === 'object');
   const system = join(process.env.SystemRoot!, 'System32');
-  const command = `cmd.exe /d /c curl.exe -q --noproxy * telnet://127.0.0.1:${address.port}`;
-  const control = await promisify(execFile)(join(system, 'cmd.exe'), ['/d', '/c', command], { cwd: system });
+  // HTTP, not telnet: curl's telnet mode also waits on stdin, which may never close.
+  const command = `cmd.exe /d /c curl.exe -q --noproxy * --http0.9 --connect-timeout 20 --max-time 30 http://127.0.0.1:${address.port}/`;
+  const control = await promisify(execFile)(join(system, 'cmd.exe'), ['/d', '/c', command], { cwd: system, timeout: 40_000 });
   assert.match(control.stdout, /local-only challenge/);
   const signal = new AbortController().signal;
   assert.match(await sandboxCommand('cmd.exe /d /c echo isolated-child', signal), /isolated-child/);
