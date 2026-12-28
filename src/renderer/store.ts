@@ -451,8 +451,9 @@ export async function loadWebui() {
 let checkAgain = false;
 
 export async function checkSetup(refresh: boolean) {
-  // The last step of onboarding is left only by its button.
-  if (state.setup === 'workers') return;
+  // Focus can arrive after Skip but before React removes the onboarding listener.
+  // A new workspace still needs its initial check.
+  if (state.setup === 'workers' || (refresh && state.setup === 'ready')) return;
   if (state.checkingSetup) {
     checkAgain ||= refresh;
     return;
@@ -543,13 +544,13 @@ export async function start() {
     } else if (message.type === 'dialog') {
       pushDialog(message.dialog);
     } else if (message.type === 'recheck') {
-      if (state.setup !== 'ready') void checkSetup(true);
+      void checkSetup(true);
     } else if (message.type === 'ompChanged') {
       // A login or a changed setting in the terminal can change all of these.
       void loadModels(true);
       set({ commands: {} });
       if (state.projectId) void loadCommands(state.projectId);
-      if (state.setup !== 'ready') void checkSetup(true);
+      void checkSetup(true);
     } else if (state.session?.id === message.id) {
       const known = new Set(state.session.agents.map(agent => agent.meta.id));
       const agents = state.session.agents.map((agent): AgentSnapshot => {
