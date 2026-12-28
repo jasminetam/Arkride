@@ -736,7 +736,7 @@ function TitleBar({ project, title, workers, layout, onMenu, onMissions }: { pro
       )}
       <span className="brand">
         <img src={logo} alt="" width={18} height={18} />
-        Arkride
+        <span>Arkride</span>
       </span>
       {!onMenu && (
         <button className="icon-button sidebar-toggle" aria-label={toggleLabel} title={toggleLabel} onClick={toggleSidebar}>
