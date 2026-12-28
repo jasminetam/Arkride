@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import fs, { existsSync } from 'node:fs';
-import { copyFile, lstat, mkdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { copyFile, lstat, mkdir, readdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import type { Project, WorkspaceFile, WorkspaceReview } from '../shared/types.ts';
+import type { SessionRecord } from './session.ts';
 
 export interface Workspace {
   /** Root of the worktree. */
@@ -218,6 +219,45 @@ async function removeTree(folder: string) {
   }
 }
 
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+export const SHADOW = new RegExp(`^(${UUID})\\.git$`);
+const RECEIPT = new RegExp(`^remove-(${UUID})-(${UUID})-\\d+-\\d+-\\d+$`);
+
+type Owners = {
+  projects: ProjectRef[];
+  sessions: Pick<SessionRecord, 'id' | 'projectId' | 'workspace' | 'finalized' | 'sessionFile' | 'forkFrom'>[];
+  archived: { project: ProjectRef; sessions: Owners['sessions'] }[];
+};
+type WorkspaceStore = { folder: string; damaged?: string; data: Owners };
+
+function identity(folder: string) {
+  const entry = fs.lstatSync(folder, { bigint: true, throwIfNoEntry: false });
+  return entry?.isDirectory() && entry.ino ? `${entry.dev}-${entry.ino}-${entry.birthtimeNs}` : undefined;
+}
+
+/** Reject unknown layouts, including reftables, packed refs, and detached HEADs. Never run git in a discovered directory. */
+async function unusedShadow(folder: string) {
+  const names = await readdir(folder, { withFileTypes: true });
+  const files = ['config', 'description', 'HEAD', 'index'];
+  const directories = ['branches', 'hooks', 'info', 'objects', 'refs', 'worktrees'];
+  if (names.some(entry => !(entry.isFile() ? files.includes(entry.name) : entry.isDirectory() && directories.includes(entry.name)))) return false;
+  if (!['HEAD', 'config', 'info', 'objects', 'refs'].every(name => names.some(entry => entry.name === name))) return false;
+  const info = join(folder, 'info');
+  const signatures = await readdir(info, { withFileTypes: true });
+  if (signatures.length !== 2 || signatures.some(entry => !entry.isFile() || !['attributes', 'exclude'].includes(entry.name))) return false;
+  if ((await readFile(join(info, 'attributes'), 'utf8')) !== ATTRIBUTES || (await readFile(join(info, 'exclude'), 'utf8')) !== EXCLUDE) return false;
+  if (!/^ref: refs\/heads\/\S+\n$/.test(await readFile(join(folder, 'HEAD'), 'utf8'))) return false;
+  if (!/^\s*bare = true$/m.test(await readFile(join(folder, 'config'), 'utf8'))) return false;
+  for (const name of ['worktrees', 'branches', 'hooks', 'objects', 'refs']) {
+    if (!names.some(entry => entry.name === name)) continue;
+    for await (const child of await fs.promises.opendir(join(folder, name), { recursive: true })) {
+      if (name === 'worktrees' || child.name.endsWith('.lock') || child.isSymbolicLink()) return false;
+      if (!child.isDirectory() && (!child.isFile() || name === 'refs' || name === 'branches')) return false;
+    }
+  }
+  return true;
+}
+
 /** Isolated copies of projects, as git worktrees under one folder. */
 export class Workspaces {
   #folder: string;
@@ -239,6 +279,108 @@ export class Workspaces {
   /** Where the copy of `sessionId` is, whether or not it exists. */
   folderOf(sessionId: string) {
     return join(this.#folder, createHash('sha256').update(sessionId).digest('hex').slice(0, 12));
+  }
+
+  /** Before dropping a record, remember exactly which directory the user discarded, never a path from a file. */
+  markRemoval(projectId: string, sessionId: string) {
+    if (!fs.lstatSync(this.#folder, { throwIfNoEntry: false })?.isDirectory()) return;
+    const key = identity(this.folderOf(sessionId));
+    const name = `remove-${projectId}-${sessionId}-${key}`;
+    if (!RECEIPT.test(name)) return;
+    const file = join(this.#folder, name);
+    if (!existsSync(file)) fs.writeFileSync(file, '', { flag: 'wx' });
+    return file;
+  }
+
+  #owned(data: Owners, folder: string, projectId: string, sessionId?: string) {
+    const folderKey = folder.toLowerCase();
+    const canonical = fs.realpathSync.native(folder).toLowerCase();
+    const overlaps = (path: string) => {
+      if (!isAbsolute(path)) return true;
+      const pathKey = resolve(path).toLowerCase();
+      if (folderKey === pathKey || inside(folderKey, pathKey) || inside(pathKey, folderKey)) return true;
+      const target = existsSync(path) ? fs.realpathSync.native(path).toLowerCase() : pathKey;
+      return canonical === target || inside(canonical, target) || inside(target, canonical);
+    };
+    const current = !sessionId && data.projects.some(project => project.id === projectId);
+    const projectOwns = (project: ProjectRef) => !project.id || overlaps(project.path);
+    const sessionOwns = (record: Owners['sessions'][number]) => {
+      if (!record.id || !record.projectId || (!sessionId && record.id.toLowerCase() === projectId)) return true;
+      // An ordinary or finalized session needs no shadow, but a detached record may belong to a missing project.
+      if (!sessionId && record.projectId.toLowerCase() === projectId && (!current || record.workspace || existsSync(this.folderOf(record.id)))) return true;
+      if (sessionId && this.folderOf(record.id) === folder && !(record.id === sessionId && record.projectId === projectId && record.finalized === true && !record.workspace)) return true;
+      if (record.workspace !== undefined && (!record.workspace || overlaps(record.workspace.folder) || overlaps(record.workspace.cwd))) return true;
+      return (record.sessionFile && overlaps(record.sessionFile)) || (record.forkFrom && overlaps(record.forkFrom));
+    };
+    if (data.projects.some(projectOwns) || data.sessions.some(sessionOwns)) return true;
+    return data.archived.some(entry => (!sessionId && entry.project.id.toLowerCase() === projectId) || projectOwns(entry.project) || entry.sessions.some(sessionOwns));
+  }
+
+  #trustedRoot({ folder: home, damaged, data }: WorkspaceStore) {
+    const file = join(home, 'arkride.json');
+    if (damaged || !identity(home) || !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() || existsSync(`${file}.new`)) return;
+    if (!Array.isArray(data.projects) || !Array.isArray(data.sessions) || !Array.isArray(data.archived)) return;
+    return identity(this.#folder);
+  }
+
+  /** Called in the project's queue. Only a whole, idle private repository is disposable, never individual Git objects. */
+  async #idleShadow(store: WorkspaceStore, projectId: string, action: 'remove' | Set<string>, cutoff = Infinity) {
+    const name = `${projectId}.git`;
+    if (!SHADOW.test(name)) return;
+    const folder = join(this.#folder, name);
+    const root = this.#trustedRoot(store);
+    if (!root) return;
+    const key = identity(folder);
+    if (!key || fs.lstatSync(folder).mtimeMs >= cutoff || this.#owned(store.data, folder, projectId)) return;
+    if (!(await unusedShadow(folder))) return;
+    if (root !== this.#trustedRoot(store) || key !== identity(folder) || fs.lstatSync(folder).mtimeMs >= cutoff || this.#owned(store.data, folder, projectId)) return;
+    if (action === 'remove') await rmTree(folder, { recursive: true, force: true });
+    else action.add(folder);
+  }
+
+  async #snapshots(store: WorkspaceStore, action: 'remove' | Set<string>) {
+    if (!this.#trustedRoot(store)) return;
+    for (const name of await readdir(this.#folder)) {
+      const match = SHADOW.exec(name);
+      if (match) await this.#serial(match[1], () => this.#idleShadow(store, match[1], action));
+    }
+  }
+
+  async eligibleSnapshots(store: WorkspaceStore): Promise<ReadonlySet<string>> {
+    const eligible = new Set<string>();
+    await this.#snapshots(store, eligible);
+    return eligible;
+  }
+
+  /** The Storage panel's last scan may already be stale. */
+  cleanSnapshots(store: WorkspaceStore): Promise<void> {
+    return this.#snapshots(store, 'remove');
+  }
+
+  /** Queue only startup leftovers, before any new session can start or drop its copy. */
+  async cleanup(store: WorkspaceStore, report: (error: Error) => void) {
+    const root = this.#trustedRoot(store);
+    if (!root) return;
+    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    let previous = Promise.resolve();
+    for (const name of fs.readdirSync(this.#folder)) {
+      const match = SHADOW.exec(name) ?? RECEIPT.exec(name);
+      if (!match) continue;
+      const [, projectId, sessionId] = match;
+      const prior = previous;
+      previous = this.#serial(projectId, async () => {
+        await prior;
+        if (!sessionId) return this.#idleShadow(store, projectId, 'remove', cutoff);
+        const folder = this.folderOf(sessionId);
+        const key = identity(folder);
+        if (!key || !name.endsWith(`-${key}`) || this.#owned(store.data, folder, projectId, sessionId)) return;
+        const marker = fs.lstatSync(join(this.#folder, name));
+        if (!marker.isFile() || marker.size || root !== this.#trustedRoot(store) || identity(folder) !== key) return;
+        await rmTree(folder, { recursive: true, force: true });
+        await rm(join(this.#folder, name), { force: true });
+      }).catch(report);
+    }
+    await previous;
   }
 
   /** Hands over the tree of what is on disk now, staged through a throwaway index so the real one is left alone. */
@@ -546,7 +688,7 @@ export class Workspaces {
     // The copy may be gone already, so ask both repositories that could own it.
     const sides: Side[] = [];
     const gitDir = join(this.#folder, `${project.id}.git`);
-    if (existsSync(gitDir)) sides.push(at(gitDir));
+    if (SHADOW.test(`${project.id}.git`) && identity(this.#folder) && identity(gitDir)) sides.push(at(gitDir));
     const root = projectRoot(project, workspace);
     if (existsSync(root) && (await run(at(root), ['rev-parse', '--git-dir'])).code === 0) sides.push(at(root));
     for (const side of sides) {
@@ -557,17 +699,18 @@ export class Workspaces {
   }
 
   /** Deletes the copy and its ref; fine when they are gone already. Without `workspace`, what `folderOf` holds. */
-  remove(project: ProjectRef, sessionId: string, workspace?: Workspace): Promise<void> {
+  remove(project: ProjectRef, sessionId: string, workspace?: Workspace, store?: WorkspaceStore): Promise<void> {
     const folder = this.folderOf(sessionId);
-    return this.#serial(project.id, () => this.#drop(project, sessionId, workspace ?? { folder, cwd: folder }));
+    return this.#serial(project.id, async () => {
+      const receipt = !workspace || workspace.folder === folder ? this.markRemoval(project.id, sessionId) : undefined;
+      await this.#drop(project, sessionId, workspace ?? { folder, cwd: folder });
+      if (receipt) await rm(receipt, { force: true });
+      if (store) await this.#idleShadow(store, project.id, 'remove');
+    });
   }
 
   /** Deletes what Arkride kept for a project that was removed. */
-  forget(project: ProjectRef): Promise<void> {
-    return this.#serial(project.id, async () => {
-      const gitDir = join(this.#folder, `${project.id}.git`);
-      if (dirname(gitDir) !== this.#folder) throw new Error(`${project.id} is not a project id.`);
-      await removeTree(gitDir);
-    });
+  forget(project: ProjectRef, store: WorkspaceStore): Promise<void> {
+    return this.#serial(project.id, () => this.#idleShadow(store, project.id, 'remove'));
   }
 }

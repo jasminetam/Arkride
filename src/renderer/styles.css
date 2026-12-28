@@ -890,6 +890,9 @@
 .settings-group { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .settings-group > * { padding: 10px 14px; }
 .settings-group > * + * { border-top: 1px solid var(--line); }
+.storage-sizes { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; margin: 0; }
+.storage-sizes dt { color: var(--muted); }
+.storage-sizes dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .settings-group select, .settings-group input:not([type=checkbox]), .settings-group label { min-width: 0; }
 .settings-group select, .settings-group .picker-field, .settings-group input:not([type=checkbox]) { width: 100%; text-overflow: ellipsis; background: var(--panel); }
 .account-help { color: var(--muted); font-size: 13px; }

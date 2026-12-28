@@ -64,6 +64,9 @@ import { Store } from './store.ts';
 import { codeChanged, installUpdate, newerBuild, readStamp, rebuild, updateMode } from './update.ts';
 import { forLog, OpenWebUI } from './webui.ts';
 import { type Applied, type Workspace, Workspaces } from './workspace.ts';
+import { measureStorage } from './storage.ts';
+import { storageHandlers } from './storageHandlers.ts';
+import { cleanStaleTemp, tempUsage } from './tempCleanup.ts';
 import { type ArchivedProject, findArchived } from './archive.ts';
 import { boardTools } from './boardTools.ts';
 import { Dispatch, lastAnswer } from './dispatch.ts';
@@ -435,7 +438,7 @@ function session(id: string): Session {
 /** A copy that cannot be removed stays on disk; that does not undo what the user asked for. False when it did. */
 function removeWorkspace(project: Project, sessionId: string, workspace?: Workspace) {
   cleanupPreviews(sessionId);
-  return workspaces.remove(project, sessionId, workspace).then(
+  return workspaces.remove(project, sessionId, workspace, store).then(
     () => true,
     (error: Error) => {
       appendLog(store.folder, forLog(`Could not remove the copy of session ${sessionId}: ${error.message}`));
@@ -477,6 +480,14 @@ function requireIdle(matches: (entry: { id: string; projectId: string }) => bool
 async function dropSessions(matches: (entry: { id: string; projectId: string }) => boolean, projects = store.data.projects) {
   requireIdle(matches);
   const dropped = store.data.sessions.filter(matches);
+  for (const { id, projectId, workspace } of dropped) {
+    if (workspace?.folder !== workspaces.folderOf(id)) continue;
+    try {
+      workspaces.markRemoval(projectId, id);
+    } catch (error) {
+      appendLog(store.folder, forLog(`Could not record removal of session ${id}: ${(error as Error).message}`));
+    }
+  }
   store.data.sessions = store.data.sessions.filter(entry => !matches(entry));
   changed();
   await Promise.all(
@@ -934,10 +945,20 @@ const missionHost: MissionHost = {
   start: dispatcher.handlers.missionStart,
 };
 
+const storageReady = Promise.withResolvers<void>();
+
 const handlers = {
   ...workspaceTools(missionHost),
   ...boardTools(missionHost),
   ...dispatcher.handlers,
+  ...storageHandlers({
+    ready: storageReady.promise,
+    async measure() {
+      return measureStorage(store.folder, await workspaces.eligibleSnapshots(store), await tempUsage());
+    },
+    cleanTemporary: () => cleanStaleTemp(),
+    cleanSnapshots: () => workspaces.cleanSnapshots(store),
+  }),
   snapshot,
   quota: () => (quotaReadAt ? Promise.resolve(quota) : refreshQuota()),
   updateState,
@@ -1079,7 +1100,7 @@ const handlers = {
     if (project) dispatcher.leaveProject(id, true);
     store.data.projects = projects.filter(entry => entry !== project);
     await dropSessions(entry => entry.projectId === id, projects);
-    if (project) await workspaces.forget(project).catch((error: Error) => appendLog(store.folder, forLog(`Could not delete the copies of ${project.name}: ${error.message}`)));
+    if (project) await workspaces.forget(project, store).catch((error: Error) => appendLog(store.folder, forLog(`Could not delete the copies of ${project.name}: ${error.message}`)));
   },
   async openProject(id: string) {
     const project = store.data.projects.find(entry => entry.id === id);
@@ -1650,10 +1671,10 @@ function restoreWorkspaces() {
       appendLog(store.folder, forLog(`Dispatch stopped: ${error.message}`));
     });
   }, 2000);
-  for (const { id, projectId, isolated, workspace } of store.data.sessions) {
-    const project = isolated && !workspace && existsSync(workspaces.folderOf(id)) && store.data.projects.find(entry => entry.id === projectId);
-    if (project) void removeWorkspace(project, id);
-  }
+  const temporary = cleanStaleTemp().catch((error: Error) => appendLog(store.folder, forLog(`Could not clean temporary files: ${error.message}`)));
+  const failed = (error: Error) => appendLog(store.folder, forLog(`Could not clean workspaces: ${error.message}`));
+  const cleanup = workspaces.cleanup(store, failed).catch(failed);
+  void Promise.all([temporary, cleanup]).then(() => storageReady.resolve());
   // One at a time: each runs git over a whole copy.
   void (async () => {
     for (const { id, workspace } of store.data.sessions) if (workspace) await readChanges(id);

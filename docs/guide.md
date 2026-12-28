@@ -170,6 +170,12 @@ What it does not do:
 
 Removing a session or its project deletes the copy, including changes you have not finalized.
 
+## Storage
+
+Open **Settings → Storage** to see how much space Arkride uses for isolated copies, snapshots, sessions and other files. Temporary files are counted separately. These are file sizes, so the space you get back on disk may differ.
+
+You can clean up old temporary files and unused snapshots separately. Cleanup keeps your project folders, session files and copies belonging to active or archived sessions. To free space used by an isolated copy, review and finalize its changes. Archiving the project keeps the copy.
+
 ## Browser extension
 
 Use a separate work profile in Chrome or Edge 120 or later on the same computer as Arkride. **Approval gives the profile full workspace access** and shares open tab titles and addresses with Arkride, even with the panel closed and page control off.
@@ -204,7 +210,7 @@ The agent can read pages, take screenshots, type, press keys, pick from dropdown
 - **Tab recording.** Give explicit permission to record the tab. Keep the viewport size fixed and avoid displaying sensitive information. The agent can start, check and stop a recording, or restart it and discard the previous footage. Stop to save a silent WebM file. Capture is limited to 4 frames per second, 60 seconds or 31 MiB of compressed footage, whichever limit is reached first.
 - **React diagnostics.** Save changes before enabling this: the tab reloads. The agent can inspect the component tree (up to 300 nodes), individual components, render counts since enabling and Suspense boundaries. Prop values are not included.
 - **WebMCP.** On supported pages the agent can list tools and their events. Calling a page tool can send data or change the site. Give explicit permission for the specific tool and arguments first. Turning on **Page control** alone is not consent. Available features depend on the browser and the site.
-- **Exports.** Save the page as a PDF or record a CPU profile, the tab’s performance timeline or a redacted network log (HAR). If Chrome’s debugger doesn’t expose `Profiler`, CPU profiling requires the page to opt into JS Self-Profiling with the `Document-Policy: js-profiling` response header. Stop recordings before disconnecting and stop a timeline before leaving the page. Each export returns a temporary local file path (up to 32 MiB per file). Copy files you want to keep and review them for private data before sharing.
+- **Exports.** Save the page as a PDF or record a CPU profile, the tab’s performance timeline or a redacted network log (HAR). If Chrome’s debugger doesn’t expose `Profiler`, CPU profiling requires the page to opt into JS Self-Profiling with the `Document-Policy: js-profiling` response header. Stop recordings before disconnecting and stop a timeline before leaving the page. Each export returns a temporary local file path (up to 32 MiB per file). Arkride can remove temporary exports after seven days. Copy files you want to keep and review them for private data before sharing.
 
 The agent cannot upload files or run arbitrary scripts in a page.
 
