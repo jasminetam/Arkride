@@ -311,7 +311,16 @@ export async function addProject(folder?: string) {
   return id;
 }
 
-/** `focused` is a click on the session's notification. `reveal` unfolds its project in the sidebar. */
+/** What asked for an answer must not be hidden behind the workers. */
+const answerHidden = ({ layout, workerId }: { layout: Layout; workerId: string | null }) => layout === 'workers' || (layout === 'split' && !!workerId && NARROW.matches);
+
+/** A sidebar shortcut. The session on screen is not opened again: that remounts its pane and loses what is half typed there. */
+export function openShortcut({ id, needsInput }: SessionInfo) {
+  if (id !== state.sessionId) void openSession(id, needsInput, false);
+  else if (needsInput && answerHidden(state)) set({ layout: 'split', workerId: null });
+}
+
+/** `focused` brings the question it asks into view. `reveal` unfolds its project in the sidebar. */
 export async function openSession(sessionId: string, focused = false, reveal = true) {
   const entry = state.app?.sessions.find(entry => entry.id === sessionId);
   const projectId = entry?.projectId ?? state.projectId;
@@ -322,8 +331,7 @@ export async function openSession(sessionId: string, focused = false, reveal = t
     for (let parent = parents.get(sessionId); parent; parent = parents.get(parent)) unfold(parent);
   }
   let view = views.get(sessionId) ?? { layout: 'split', workerId: null };
-  // What asked for an answer must not be hidden behind the workers.
-  if (focused && entry?.needsInput && (view.layout === 'workers' || (view.layout === 'split' && view.workerId && NARROW.matches))) {
+  if (focused && entry?.needsInput && answerHidden(view)) {
     view = { layout: 'split', workerId: null };
   }
   set({ projectId, sessionId, session: null, ...view, ...leaveReview(sessionId) });

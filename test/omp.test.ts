@@ -703,7 +703,7 @@ test('an isolated session works in its copy and is told to leave the original fo
 
 test('a finalized session asks for a new copy at its next prompt and works there', async t => {
   const copy = await mkdtemp(join(tmpdir(), 'arkride-copy-'));
-  t.after(() => rm(copy, { recursive: true, force: true }));
+  t.after(() => rm(copy, { recursive: true, force: true, maxRetries: 10 }));
   const asked: string[] = [];
   const { spawned, spawnedIn, folder } = await fakeSession(
     t,
@@ -2078,7 +2078,7 @@ test('both roles are shown a block of three ideas in the form Arkride reads', as
 
 test('a merge session offers its tool, and holds what finish lists until its run ends', async t => {
   const copy = await mkdtemp(join(tmpdir(), 'arkride-copy-'));
-  t.after(() => rm(copy, { recursive: true, force: true }));
+  t.after(() => rm(copy, { recursive: true, force: true, maxRetries: 10 }));
   const merge = { sources: ['a'], taken: {} };
   const { session, sent, receive, spawned, host } = await fakeSession(
     t,

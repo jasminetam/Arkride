@@ -57,6 +57,7 @@ import {
   openProject,
   errorText,
   openSession,
+  openShortcut,
   parentOf,
   set,
   shortModel,
@@ -541,7 +542,7 @@ function Sidebar({ onLeave }: { onLeave?: () => void }) {
                 title={`${title} — ${project}`}
                 aria-current={entry.id === sessionId}
                 onClick={() => {
-                  void openSession(entry.id, false, false);
+                  openShortcut(entry);
                   onLeave?.();
                 }}
               >

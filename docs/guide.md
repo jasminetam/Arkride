@@ -135,6 +135,8 @@ The sidebar shows shortcuts above the project list and hides empty groups. Each 
 
 Use **Collapse all projects** to fold the entire project list at once.
 
+![Session activity above the project list](images/sidebar-activity.png)
+
 The arrow beside a project in the sidebar folds or expands its sessions. A folded project still shows that one of them needs you, is working or is unread.
 
 Point at a project and click **⋯** to open its folder, archive it or remove it.
@@ -187,6 +189,8 @@ The orchestrator uses only the extension’s `browser_tab` tool for web pages, i
 Tabs Arkride opens load in the background and are grouped automatically. Switch to one to watch the on-page cursor show where Arkride points. It doesn’t move your mouse pointer.
 
 While Arkride works on a page, a colored border and a bar show the current action. **Open Arkride** opens the side panel or, if the browser won’t open it, a full tab. **Stop** cancels pending browser actions and turns off **Page control** for every tab in this profile until you turn it back on. It doesn’t undo actions, stop the session or revoke workspace access.
+
+![Browser action bar with the Stop button](images/browser-stop.png)
 
 The bar and cursor can disappear during navigation and can’t appear on pages that block extensions. You can turn off **Page control** from the panel or desktop Settings instead.
 
