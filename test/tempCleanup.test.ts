@@ -3,7 +3,7 @@ import { link, mkdir, mkdtemp, readdir, rm, symlink, utimes, writeFile } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { cleanStaleTemp } from '../src/main/tempCleanup.ts';
+import { cleanStaleTemp, tempUsage } from '../src/main/tempCleanup.ts';
 
 const day = 24 * 60 * 60 * 1000;
 
@@ -18,6 +18,28 @@ async function fixture(t: TestContext) {
   }
   return { root, folder };
 }
+
+test('reports logical bytes for recognized files and only offers stale bytes for cleanup', async t => {
+  const { root, folder } = await fixture(t);
+  const now = Date.now() + 8 * day;
+  await folder('arkride-export-aB1234', 'page.pdf');
+  await folder('arkride-setup-Df5678', 'Arkride.command', 'done');
+  const recent = await folder('arkride-export-abc123', 'network.har');
+  await writeFile(join(recent, 'network.har'), '雪');
+  await utimes(join(recent, 'network.har'), new Date(now), new Date(now));
+  await folder('arkride-export-abc124', 'page.pdf', 'other');
+  await folder('arkride-setup-abc125', 'Arkride.command');
+  assert.deepEqual(await tempUsage(root, now), { temporary: 17, eligibleTemporary: 14, incomplete: false });
+  await cleanStaleTemp(root, now);
+  assert.deepEqual(await tempUsage(root, now), { temporary: 3, eligibleTemporary: 0, incomplete: false });
+});
+
+test('reports unavailable temporary storage instead of claiming cleanup succeeded', async t => {
+  const { root } = await fixture(t);
+  const missing = join(root, 'missing');
+  assert.deepEqual(await tempUsage(missing), { temporary: 0, eligibleTemporary: 0, incomplete: true });
+  await assert.rejects(cleanStaleTemp(missing), /temporary files/);
+});
 
 test('removes only stale single browser exports and completed setup folders', async t => {
   const { root, folder } = await fixture(t);
@@ -41,6 +63,7 @@ test('keeps recent folders, recently edited exports and markers exactly seven da
   await utimes(join(setup, 'Arkride.command'), old, old);
   await utimes(join(setup, 'done'), cutoff, cutoff);
   await utimes(setup, old, old);
+  assert.deepEqual(await tempUsage(root, cutoff.getTime() + 7 * day), { temporary: 21, eligibleTemporary: 0, incomplete: false });
   await cleanStaleTemp(root, cutoff.getTime() + 7 * day);
   assert.deepEqual(await readdir(recent), ['network.har']);
   assert.deepEqual(await readdir(edited), ['page.pdf']);
@@ -73,6 +96,7 @@ test('does not follow linked directories or remove linked files', async t => {
   await link(join(target, 'page.pdf'), join(linked, 'network.har'));
   const nested = await folder('arkride-export-abc125');
   await symlink(target, join(nested, 'page.pdf'), 'junction');
+  assert.deepEqual(await tempUsage(root, Date.now() + 8 * day), { temporary: 0, eligibleTemporary: 0, incomplete: false });
   await cleanStaleTemp(root, Date.now() + 8 * day);
   assert.deepEqual(await readdir(join(root, 'arkride-export-abc123')), ['page.pdf']);
   assert.deepEqual(await readdir(linked), ['network.har']);

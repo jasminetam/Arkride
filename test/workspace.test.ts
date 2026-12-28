@@ -44,7 +44,7 @@ function setup(isGit: boolean, { commit = isGit, sub = '' } = {}) {
     git(repo, 'add', '-A');
     git(repo, 'commit', '-qm', 'first');
   }
-  const project = { id: `project-${count}`, path };
+  const project = { id: randomUUID(), path };
   const data = join(root, 'data');
   const workspaces = new Workspaces(data);
   return {
@@ -370,7 +370,9 @@ for (const isGit of [true, false]) {
       await workspaces.remove(project, 'one', one);
       await assert.rejects(workspaces.remove(project, 'one', { folder: outside, cwd: outside }), /not a session copy/);
       assert.equal(existsSync(outside), true);
-      await workspaces.forget(project);
+      const saved = { projects: [], sessions: [], archived: [] };
+      write(dirname(data), 'arkride.json', JSON.stringify(saved));
+      await workspaces.forget(project, { folder: dirname(data), data: saved });
       assert.equal(existsSync(join(data, `${project.id}.git`)), false);
       assert.equal(existsSync(repo), true);
     });
@@ -397,15 +399,17 @@ function cleanupFixture() {
   return { data, path, workspaces, store, old, shadow, clean: () => workspaces.cleanup(store, assert.fail) };
 }
 
-test('startup deletes only old, unused Arkride shadows outside all active and archived ownership', async () => {
+test('startup expires unused snapshots after a week, including those of a current project without a copy', async () => {
   const { path, store, shadow, clean } = cleanupFixture();
   const orphan = shadow(randomUUID());
   const archived = { id: randomUUID(), path };
   const active = { id: randomUUID(), path };
   const detached = randomUUID();
   const nested = shadow(randomUUID());
-  const keep = [shadow(active.id), shadow(archived.id), shadow(detached), nested, shadow('not-a-project')];
+  const idle = shadow(active.id);
+  const keep = [shadow(archived.id), shadow(detached), nested, shadow('not-a-project')];
   store.data.projects.push(active);
+  store.data.sessions.push({ id: randomUUID(), projectId: active.id, finalized: true });
   store.data.sessions.push({ id: randomUUID(), projectId: detached });
   store.data.archived.push({ project: archived, sessions: [{ id: randomUUID(), projectId: archived.id, workspace: { folder: nested, cwd: nested } }] });
   for (const extra of ['index.lock', 'objects/pack/archive.lock', 'worktrees/old/gitdir', 'refs/arkride/base', 'packed-refs', 'info/attributes', 'other.txt']) keep.push(shadow(randomUUID(), extra));
@@ -413,7 +417,78 @@ test('startup deletes only old, unused Arkride shadows outside all active and ar
   utimesSync(recent, new Date(), new Date());
   await clean();
   assert.equal(existsSync(orphan), false);
+  assert.equal(existsSync(idle), false);
   for (const folder of [...keep, recent]) assert.ok(existsSync(folder), folder);
+});
+
+test('the last removal retires a plain folder snapshot; a queued copy takes a fresh snapshot', async () => {
+  const { path, data, workspaces, store } = cleanupFixture();
+  const project = { id: randomUUID(), path };
+  store.data.projects.push(project);
+  const folder = join(data, `${project.id}.git`);
+  const first = await workspaces.create(project, 'first');
+  const second = await workspaces.create(project, 'second');
+  await workspaces.remove(project, 'first', first, store);
+  assert.ok(existsSync(folder));
+  assert.equal((await workspaces.eligibleSnapshots(store)).has(folder), false);
+  assert.equal(read(second.cwd, 'a.txt'), lines());
+  const original = git(second.cwd, 'rev-parse', 'HEAD').trim();
+  write(path, 'a.txt', 'changed in project\n');
+  const removed = workspaces.remove(project, 'second', second, store);
+  const fresh = workspaces.create(project, 'fresh');
+  await removed;
+  const copy = await fresh;
+  assert.equal(read(copy.cwd, 'a.txt'), 'changed in project\n');
+  assert.equal(git(copy.cwd, 'cat-file', '--batch-check', '--batch-all-objects').includes(original), false);
+  await workspaces.remove(project, 'fresh', copy, store);
+  assert.equal(existsSync(folder), false);
+});
+
+test('manual cleanup rechecks current and archived ownership, links and Git activity after measuring', async () => {
+  const { path, data, workspaces, store } = cleanupFixture();
+  const project = { id: randomUUID(), path };
+  const folder = join(data, `${project.id}.git`);
+  store.data.projects.push(project);
+  const workspace = await workspaces.create(project, 'one');
+  await workspaces.remove(project, 'one', workspace);
+  assert.deepEqual(await workspaces.eligibleSnapshots(store), new Set([folder]));
+  const record = { id: 'one', projectId: project.id, workspace };
+  store.data.sessions.push(record);
+  await workspaces.cleanSnapshots(store);
+  assert.ok(existsSync(folder));
+  store.data.sessions.pop();
+  store.data.archived.push({ project, sessions: [record] });
+  await workspaces.cleanSnapshots(store);
+  assert.ok(existsSync(folder));
+  store.data.archived.pop();
+  const alias = join(path, 'alias');
+  symlinkSync(folder, alias, 'junction');
+  store.data.projects.push({ id: randomUUID(), path: alias });
+  await workspaces.cleanSnapshots(store);
+  assert.ok(existsSync(folder));
+  store.data.projects.pop();
+  write(folder, 'index.lock', '');
+  await workspaces.cleanSnapshots(store);
+  assert.ok(existsSync(folder));
+  rmSync(join(folder, 'index.lock'));
+  await workspaces.cleanSnapshots(store);
+  assert.equal(existsSync(folder), false);
+  assert.equal(read(path, 'a.txt'), lines());
+});
+
+test('a user Git repository is never a snapshot, even with a shadow-shaped name or junction', async () => {
+  const { path, data, workspaces, store } = cleanupFixture();
+  git(path, 'init', '-q');
+  const project = { id: randomUUID(), path };
+  store.data.projects.push(project);
+  const bare = join(data, `${randomUUID()}.git`);
+  git(path, 'init', '-q', '--bare', bare);
+  symlinkSync(join(path, '.git'), join(data, `${project.id}.git`), 'junction');
+  assert.deepEqual(await workspaces.eligibleSnapshots(store), new Set());
+  await workspaces.cleanSnapshots(store);
+  await workspaces.forget(project, store);
+  assert.ok(existsSync(join(path, '.git', 'HEAD')));
+  assert.ok(existsSync(join(bare, 'HEAD')));
 });
 
 test('cleanup skips missing, damaged and linked storage and linked shadow candidates', async () => {

@@ -11,6 +11,7 @@ import { McpSettings } from './McpSettings.tsx';
 import { ModelPicker } from './ModelPicker.tsx';
 import { WEB, WINDOWS } from './platform.ts';
 import { ProviderSetup } from './NasSetup.tsx';
+import { StorageSettings } from './StorageSettings.tsx';
 import { errorText, loadModels, loadWebui, set, showWebui, useStore } from './store.ts';
 import { WorkplaceChoice } from './WorkplaceChoice.tsx';
 
@@ -51,6 +52,7 @@ const TABS = [
   ['accounts', 'Accounts'],
   ['assistant', 'Open WebUI'],
   ['mcp', 'MCP servers'],
+  ['storage', 'Storage'],
 ] as const;
 type Tab = (typeof TABS)[number][0];
 
@@ -281,7 +283,8 @@ export function Settings() {
   }
   const { webui } = settings;
   const hasKey = key !== '' || app.hasWebuiKey;
-  const mcpOnly = tab === 'mcp' && settings === initialSettings.current && !key && !Object.keys(picks).length && !Object.keys(toggles).length;
+  const immediate = tab === 'mcp' || tab === 'storage';
+  const done = immediate && settings === initialSettings.current && !key && !Object.keys(picks).length && !Object.keys(toggles).length;
 
   /** Whether the fields still name what the shared list was read with. */
   const unchanged = webui.url === app.settings.webui.url && !key;
@@ -597,6 +600,10 @@ export function Settings() {
           <div {...panel('mcp', tab)}>
             <McpSettings />
           </div>
+
+          <div {...panel('storage', tab)}>
+            <StorageSettings active={tab === 'storage'} />
+          </div>
         </div>
 
         <footer className="dialog-actions">
@@ -606,11 +613,11 @@ export function Settings() {
             </p>
           )}
           <button type="button" disabled={saving} onClick={() => dialog.current?.close()}>
-            {mcpOnly ? 'Done' : 'Cancel'}
+            {done ? 'Done' : 'Cancel'}
           </button>
-          {!mcpOnly && (
+          {!done && (
             <button className="primary" disabled={saving}>
-              {saving ? 'Saving…' : tab === 'mcp' ? 'Save other settings' : 'Save'}
+              {saving ? 'Saving…' : immediate ? 'Save other settings' : 'Save'}
             </button>
           )}
         </footer>
