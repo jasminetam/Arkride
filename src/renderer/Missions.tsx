@@ -7,6 +7,7 @@ import { errorText, openSession, STATUS_LABEL } from './store.ts';
 import { withMemory } from './projectMemory.ts';
 import { ReviewHub } from './ReviewHub.tsx';
 import { DispatchHub } from './DispatchHub.tsx';
+import { PerformanceHub } from './PerformanceHub.tsx';
 import { WorkspaceHub } from './WorkspaceHub.tsx';
 import { TeamsHub } from './TeamsHub.tsx';
 import './missions.css';
@@ -18,7 +19,7 @@ interface Props {
   close: () => void;
 }
 type BoardProps = Props & { selectSession: (id: string) => void };
-const tabs = ['Board', 'Review', 'Workspace', 'Dispatch', 'Teams'] as const;
+const tabs = ['Board', 'Review', 'Workspace', 'Dispatch', 'Performance', 'Teams'] as const;
 
 export function Missions({ app, projectId: initialProject, sessionId: initialSession, close: onClose }: Props) {
   const [tab, setTab] = useState<(typeof tabs)[number]>('Board');
@@ -85,23 +86,26 @@ export function Missions({ app, projectId: initialProject, sessionId: initialSes
             ))}
           </select>
         </label>
-        <label>
-          Session
-          <select disabled={!sessionId} value={sessionId} onChange={e => selectSession(e.target.value)}>
-            {!sessions.length && <option value="">No sessions</option>}
-            {sessions.map(s => (
-              <option key={s.id} value={s.id}>
-                {s.title || 'New session'}
-              </option>
-            ))}
-          </select>
-        </label>
+        {tab !== 'Performance' && (
+          <label>
+            Session
+            <select disabled={!sessionId} value={sessionId} onChange={e => selectSession(e.target.value)}>
+              {!sessions.length && <option value="">No sessions</option>}
+              {sessions.map(s => (
+                <option key={s.id} value={s.id}>
+                  {s.title || 'New session'}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </div>
       <div className="mission-body" key={tab}>
         {tab === 'Board' && <Board {...props} />}
         {tab === 'Review' && <ReviewHub {...props} />}
         {tab === 'Workspace' && <WorkspaceHub {...props} />}
         {tab === 'Dispatch' && <DispatchHub {...props} />}
+        {tab === 'Performance' && <PerformanceHub key={projectId} projectId={projectId} />}
         {tab === 'Teams' && <TeamsHub {...props} />}
       </div>
     </dialog>

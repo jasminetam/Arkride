@@ -1,4 +1,4 @@
-import { muxWebm, vp8Size, type VideoFrameData } from '../shared/browserWebm.ts';
+import { decodeWebpKeyframe, muxWebm, vp8Size, type VideoFrameData } from '../shared/browserWebm.ts';
 import { controllable } from './args.ts';
 import { binaryExport } from './browserExports.ts';
 
@@ -6,24 +6,12 @@ const durationLimit = 60_000;
 const byteLimit = 31 * 1024 * 1024; // Reserve room for WebM metadata in the 32 MiB export.
 export const frameOptions = { format: 'webp', quality: 65, captureBeyondViewport: false };
 
-/** Lossy WebP carries a complete VP8 keyframe. Reuse it without decoding or re-encoding pixels. */
 function keyframe(reply: unknown) {
   const { data } = reply as { data: string };
   if (data.length > Math.ceil(byteLimit / 3) * 4) throw new Error('The tab is too large to record.');
-  const raw = atob(data);
-  if (raw.startsWith('RIFF') && raw.startsWith('WEBP', 8)) {
-    for (let offset = 12; offset + 8 <= raw.length;) {
-      const size = raw.charCodeAt(offset + 4) + raw.charCodeAt(offset + 5) * 256 + raw.charCodeAt(offset + 6) * 65536 + raw.charCodeAt(offset + 7) * 16777216;
-      if (offset + 8 + size > raw.length) break;
-      if (raw.startsWith('VP8 ', offset)) {
-        const frame = new Uint8Array(size);
-        for (let i = 0; i < size; i++) frame[i] = raw.charCodeAt(offset + 8 + i);
-        return frame;
-      }
-      offset += 8 + size + (size % 2);
-    }
-  }
-  throw new Error('This browser did not provide VP8 tab frames.');
+  const frame = decodeWebpKeyframe(data);
+  if (!frame) throw new Error('This browser did not provide VP8 tab frames.');
+  return frame;
 }
 
 export class TabRecording {

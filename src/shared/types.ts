@@ -475,6 +475,17 @@ export interface Quota {
 export type McpScope = 'user' | 'project';
 export type McpTransport = 'stdio' | 'http' | 'sse';
 
+export interface ToolUpdate {
+  id: string;
+  kind: 'mcp' | 'omp' | 'plugin';
+  name: string;
+  scope?: McpScope;
+  current?: string;
+  latest?: string;
+  status: 'available' | 'current' | 'manual' | 'error' | 'updated';
+  detail?: string;
+}
+
 /** A server in one of omp's own `mcp.json` files. Secret values stay in the main process. */
 export interface McpServer {
   name: string;

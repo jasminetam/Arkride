@@ -25,7 +25,7 @@ async function fixture(t: TestContext) {
       revealed.push(path);
     },
   };
-  const open = (href: string) => openLocalPath(href, project, temp, shell);
+  const open = (href: string) => openLocalPath(href, project, shell);
   return { base, project, extension, temp, opened, revealed, shell, open };
 }
 
@@ -81,19 +81,31 @@ test('network, device, scheme and control-character destinations fail before any
   ];
   if (process.platform === 'win32') inputs.push('NUL', 'sub/COM1.txt', 'foo:alternate');
   for (const input of inputs) {
-    await assert.rejects(openLocalPath(input, missing, missing, shell), /Network|device|Device|local path/, input);
+    await assert.rejects(openLocalPath(input, missing, shell), /Network|device|Device|local path/, input);
   }
 });
 
-test('missing, traversing, prefix-sibling and symlink escape targets never reach the shell', async t => {
+test('paths outside the project open, whether absolute, relative or through a link', async t => {
   const { base, project, opened, revealed, open } = await fixture(t);
   const outside = join(base, 'Arkride-other');
   await mkdir(outside);
   await symlink(outside, join(project, 'link'), 'junction');
-  for (const href of [outside, '../Arkride-other', '%2e%2e/Arkride-other', 'link', '../not-even-present']) {
-    await assert.rejects(open(href), /outside/);
-  }
-  await assert.rejects(open('missing'), { code: 'ENOENT' });
-  assert.deepEqual(opened, []);
+  const hrefs = [outside, '../Arkride-other', 'link'];
+  for (const href of hrefs) await open(href);
+  const real = await realpath(outside);
+  assert.deepEqual(
+    opened,
+    hrefs.map(() => real),
+  );
+  await assert.rejects(open('../missing'), { code: 'ENOENT' });
   assert.deepEqual(revealed, []);
+});
+
+test('macOS bundles are revealed, not launched', { skip: process.platform !== 'darwin' }, async t => {
+  const { base, opened, revealed, open } = await fixture(t);
+  const app = join(base, 'Tool.app');
+  await mkdir(app);
+  await open(app);
+  assert.deepEqual(revealed, [await realpath(app)]);
+  assert.deepEqual(opened, []);
 });

@@ -12,7 +12,7 @@ test('pictures read from the project keep their format when saved', async t => {
   for (const [extension, expected] of Object.entries(formats)) {
     const file = `picture.${extension}`;
     await writeFile(join(project, file), Buffer.alloc(extension.length, 255));
-    assert.equal(imageExtension(await readImage(file, project, [])), expected);
+    assert.equal(imageExtension(await readImage(file, project)), expected);
   }
 });
 

@@ -34,6 +34,7 @@ Open [Missions](docs/guide.md#missions) in the title bar to search transcripts a
 - **Orchestrator and workers.** Talk to one agent; watch, steer or stop each worker.
 - **Any model, per role.** Mix providers and thinking levels.
 - **Usage aware.** Preferred accounts, fallback models and automatic resume.
+- **Tool updates.** In **Settings → Tool updates**, choose **Check for updates** to review omp, plugins and MCP servers for all projects and the selected project. Choose **Update** for one item or **Update all** for the available updates. Changes apply immediately. Items marked **Manual** need a separate update.
 - **Your browser.** A Chrome and Edge side panel that can work with your tabs.
 - **[Desktop companion](docs/guide.md#desktop-companion).** Watch a tiny crew assemble work, wave for input and celebrate together. Click the pet to open Arkride, double-click to start a draft or drop a file on it. Progress cards let you check sessions, save to-dos and answer questions. Right-click to name the crew, choose gear, browse the scrapbook, perch on Arkride or tuck the pet away in focus or pocket mode.
 

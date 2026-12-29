@@ -238,7 +238,8 @@ test('with several worker models each task runs on the one the orchestrator name
   assert.deepEqual(await run('Go once more', 1), ['JOB-F alpha low']);
   for (const tool of ['read', 'edit', 'write', 'bash']) assert.ok(sonicTools.includes(tool), `sonic missing ${tool}`);
   for (const tool of ['eval', 'web_search']) assert.ok(!sonicTools.includes(tool), `sonic received ${tool}`);
-  assert.ok(workerSystem['JOB-A']!.includes('# Internal URLs'));
+  assert.ok(workerSystem['JOB-A']!.includes('# Internal URLs\\nSee help://read/urls.'));
+  assert.ok(workerSystem['JOB-A']!.includes('fixture-skill'));
   assert.ok(!workerSystem['JOB-F']!.includes('# Internal URLs'));
   assert.ok(workerSystem['JOB-F']!.includes('# Tool Inventory'));
   assert.ok(briefed.has('JOB-F'), 'a trimmed worker still gets the brief');
@@ -449,7 +450,7 @@ test('only the desktop main agent can use browser_tab, even if web tools appear 
   }
 });
 
-test('scout and sonic get a system prompt without skills and URL reference on every prompt, the brief once', async t => {
+test('workers trim references by role on every prompt and receive the brief once', async t => {
   const folder = await mkdtemp(join(tmpdir(), 'arkride-'));
   t.after(() => rm(folder, { recursive: true, force: true, maxRetries: 10 }));
   const file = join(folder, 'pool.ts');
@@ -478,6 +479,42 @@ test('scout and sonic get a system prompt without skills and URL reference on ev
     assert.deepEqual(blocks, [full, 'Project'], 'the event is left alone');
     for (const partial of [`${urls}no inventory`, '<skills>\n- a: does a\n</skills>\n', '']) assert.equal(start(partial)?.systemPrompt, partial);
   }
+  const reference = [
+    '# Internal URLs',
+    'Most FS/bash tools resolve these; path selectors in help://read/urls.',
+    '- skill://<name>: instructions; append /<path> for a file.',
+    '- agent://<id>: latest completed output; write = message. agent://peers lists agents.',
+    'For yourself or a live child you spawned, write agent://<id>/model.',
+    '- history://<id>: read-only transcript numbered by user turn.',
+    '- local://<name>.md: shared artifact.',
+    'local://<N>.log: spill (truncated tool output, shaped original).',
+    '- proc://<id>: status/output; proc://<id>/kill cancels jobs.',
+    '',
+    '',
+  ].join('\n');
+  const standard = full.replace(urls, reference);
+  const task = load('Task');
+  const firstTask = task(standard);
+  assert.ok(firstTask?.message);
+  assert.match(firstTask.message.content, /todo tool.*: Progress: N%.*Checking layout: Progress: 35%/);
+  const compact = firstTask.systemPrompt;
+  assert.ok(typeof compact === 'string' && compact.length < standard.length);
+  assert.equal(compact.replace(/^# Internal URLs\n[\s\S]*?(?=^# Tool Inventory$)/m, ''), full.replace(urls, ''));
+  for (const hint of ['# Internal URLs', 'help://read/urls', 'skill://<name>', 'agent://<id>', 'agent://peers', 'local://', 'proc://']) assert.ok(compact.includes(hint), hint);
+  const blocks = [standard, 'Project'];
+  assert.deepEqual(task(blocks), { systemPrompt: [compact, 'Project'] });
+  assert.deepEqual(task(standard.replace('For yourself', '- For yourself')), { systemPrompt: compact });
+  assert.deepEqual(blocks, [standard, 'Project']);
+  for (const unchanged of [
+    compact,
+    reference,
+    standard.replace('Most FS/bash tools', 'Project tools'),
+    standard.replace('# Tool Inventory', '# Local rules\nNever edit secrets.\n# Tool Inventory'),
+    standard.replace(reference, '# Internal URLs\nMost FS/bash tools resolve these; see help://read/urls.\n- skill://a\n- agent://a\n- local://a\n- proc://a\n'),
+  ]) {
+    assert.equal(task(unchanged), undefined);
+  }
+
   for (const name of ['task', 'reviewer', 'security-reviewer', 'custom']) {
     const start = load(name);
     const first = start(full);
@@ -485,6 +522,7 @@ test('scout and sonic get a system prompt without skills and URL reference on ev
     assert.match(first.message.content, /Never fall back.*Refer web requests to the orchestrator/);
     assert.equal('systemPrompt' in first, false, name);
     assert.equal(start(full), undefined);
+    if (name !== 'task') assert.equal(start(standard), undefined);
   }
   assert.equal(load('Main', 'main')(full), undefined);
 });

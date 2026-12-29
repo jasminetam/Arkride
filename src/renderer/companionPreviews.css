@@ -1,0 +1,61 @@
+.companion-previews {
+  display: grid;
+  grid-auto-rows: 158px;
+  gap: 8px;
+  transform-origin: top left;
+  pointer-events: none;
+  user-select: none;
+}
+
+.companion-previews article {
+  display: grid;
+  grid-template-rows: 26px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.companion-previews header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 9px;
+  white-space: nowrap;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.companion-previews strong {
+  color: var(--accent);
+  font: 600 11px/1 var(--mono);
+}
+
+.companion-previews small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--ok);
+}
+
+.companion-previews small::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.companion-previews article:has(video) small {
+  color: var(--muted);
+}
+
+.companion-previews :is(img, video) {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--bg);
+}

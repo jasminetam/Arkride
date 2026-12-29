@@ -5,7 +5,6 @@ import { projectFolder, startWeb, webCipher } from './web.ts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -62,6 +61,7 @@ import { finalizedNote, finalizeInTurn, finalizeMerged, reservedBy, Session, typ
 import { loginCommand, ompCommand, openTerminal, setupState } from './setup.ts';
 import { Store } from './store.ts';
 import { codeChanged, installUpdate, newerBuild, readStamp, rebuild, updateMode } from './update.ts';
+import { requireIdleTools, toolUpdates } from './toolUpdates.ts';
 import { forLog, OpenWebUI } from './webui.ts';
 import { type Applied, type Workspace, Workspaces } from './workspace.ts';
 import { measureStorage } from './storage.ts';
@@ -71,6 +71,7 @@ import { type ArchivedProject, findArchived } from './archive.ts';
 import { boardTools } from './boardTools.ts';
 import { Dispatch, lastAnswer } from './dispatch.ts';
 import { loadHistory } from './history.ts';
+import { readPerformance } from './performance.ts';
 import type { MissionHost } from './missionHost.ts';
 import { checkpointBusy, cleanupPreviews, workspaceTools } from './workspaceTools.ts';
 import { remotePreview } from '../shared/remotePreview.ts';
@@ -349,10 +350,12 @@ const host: SessionHost = {
     commandLists.set(project.path, Promise.resolve(commands));
     push({ type: 'commands', projectId: project.id, commands });
   },
-  attention(session, text) {
+  attention(session, text, kind) {
     if (web || window?.isFocused()) return;
-    // Out of sight, the last session to finish is announced once, as all work being finished.
-    if (background?.hidden && session.status !== 'failed' && !work().length) return;
+    if (kind === 'completion' && background?.hidden && !work().length) {
+      tray?.notify('Arkride', 'All work is finished', reveal);
+      return;
+    }
     tray?.notify(session.record.title || 'Arkride', text, () => {
       reveal();
       push({ type: 'focus', sessionId: session.record.id });
@@ -959,6 +962,14 @@ const handlers = {
     cleanTemporary: () => cleanStaleTemp(),
     cleanSnapshots: () => workspaces.cleanSnapshots(store),
   }),
+  projectPerformance(projectId: string) {
+    projectOf(projectId);
+    const files: string[] = [];
+    for (const record of store.data.sessions) {
+      if (record.projectId === projectId && record.sessionFile) files.push(record.sessionFile);
+    }
+    return readPerformance(files, Date.now());
+  },
   snapshot,
   quota: () => (quotaReadAt ? Promise.resolve(quota) : refreshQuota()),
   updateState,
@@ -992,33 +1003,35 @@ const handlers = {
     }
     app.quit();
   },
+  toolUpdates(projectId: string | null, ids: string[] | null) {
+    const cwd = projectId === null ? store.folder : projectOf(projectId).path;
+    return toolUpdates(host.omp, cwd, mcpFiles(projectId), ids, mcpChanged);
+  },
   mcpList: (projectId: string | null) => ({ servers: listMcp(mcpFiles(projectId)) }),
   mcpSave(projectId: string | null, server: McpServerInput) {
+    requireIdleTools();
     const files = mcpFiles(projectId);
     saveMcp(files, server);
     return mcpAfterChange(files);
   },
   mcpRemove(projectId: string | null, scope: McpScope, name: string) {
+    requireIdleTools();
     const files = mcpFiles(projectId);
     removeMcp(files, scope, name);
     return mcpAfterChange(files);
   },
   mcpSetEnabled(projectId: string | null, scope: McpScope, name: string, enabled: boolean) {
+    requireIdleTools();
     const files = mcpFiles(projectId);
     setMcpEnabled(files, scope, name, enabled);
     return mcpAfterChange(files);
   },
   readImage(sessionId: string, path: string) {
-    const record = recordOf(sessionId);
-    const { path: project } = projectOf(record.projectId);
-    const roots = [join(store.folder, 'sessions', sessionId), tmpdir()];
-    // An agent in a copy may still point at a picture in the project folder.
-    if (record.workspace) roots.push(project);
-    return readImage(path, record.workspace?.cwd ?? project, roots);
+    return readImage(path, sessionProject(sessionId));
   },
   async openLocalPath(sessionId: string, href: string): Promise<void> {
     if (web) throw new Error(`Open this path on the server: ${href}`);
-    await openLocalPath(href, sessionProject(sessionId), tmpdir(), desktop().shell);
+    await openLocalPath(href, sessionProject(sessionId), desktop().shell);
   },
   models(refresh: boolean) {
     if (refresh) models = null;
@@ -1435,6 +1448,7 @@ const browser = new BrowserBridge(
   () => {
     if (window && !window.isDestroyed()) window.webContents.send('browserTabs', browser.state());
   },
+  (tabId, preview) => companion?.preview(tabId, preview),
 );
 
 const browserFolder = join(data, 'browser');
@@ -1755,6 +1769,7 @@ else {
       applyOrbit();
       companion = new companions!.Companion({
         enabled: () => !quitting && !!window && store.data.settings.companion === true,
+        previews: enabled => browser.setPreviews(enabled),
         mainWindow: () => window,
         sessions: () =>
           [...sessions.values()].map(live => ({

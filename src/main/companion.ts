@@ -2,6 +2,7 @@ import { BrowserWindow, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent, Mes
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import type { BrowserPreview } from '../shared/browserPreview.ts';
 import {
   COMPANION_SIZE,
   companionAnswer,
@@ -15,6 +16,7 @@ import {
 } from '../shared/companion.ts';
 import { companionBounds, dockedCompanion, movedCompanion, sessionBounds } from './companionBounds.ts';
 import { companionDraft } from './companionDraft.ts';
+import { CompanionPreviews } from './companionPreviews.ts';
 import { CompanionRoam } from './companionRoam.ts';
 import { GUEST_SIZE, roamingPet, type RoamingPet } from './companionRoamRoute.ts';
 import { PetEvents } from './petEvents.ts';
@@ -35,6 +37,7 @@ interface Point {
 export interface CompanionHost {
   /** The setting is on and the main window exists. */
   enabled(): boolean;
+  previews(enabled: boolean): void;
   mainWindow(): BrowserWindow | null;
   sessions(): CompanionSession[];
   saveTodo(sessionId: string, text: string): Promise<void> | undefined;
@@ -68,6 +71,9 @@ export class Companion {
   /** Runs that ended before this have been seen. */
   #seenAt = 0;
   #suspended = false;
+  #ready = false;
+  #previewing = false;
+  #previews = new CompanionPreviews();
 
   constructor(host: CompanionHost) {
     this.#host = host;
@@ -76,6 +82,8 @@ export class Companion {
       this.#setSessionSize(null);
       this.#sent = undefined;
       this.#send();
+      this.#ready = true;
+      this.#syncPreviews();
     });
     this.#on('companion:open', id => {
       if (id !== undefined && (typeof id !== 'string' || !this.#sent?.sessions?.some(row => row.id === id))) return;
@@ -153,6 +161,8 @@ export class Companion {
   }
 
   destroy() {
+    this.#ready = false;
+    this.#syncPreviews();
     this.#roam(null);
     this.events?.clear();
     this.events = undefined;
@@ -162,6 +172,18 @@ export class Companion {
     this.#timer = undefined;
     this.#window?.destroy();
     this.#window = null;
+  }
+
+  preview(tabId: number, preview: BrowserPreview | null) {
+    if (this.#previewing && this.#window) this.#previews.update(PAGE, this.#window, tabId, preview);
+  }
+
+  #syncPreviews() {
+    const enabled = this.#ready && !this.#suspended && !!this.#window?.isVisible();
+    if (enabled === this.#previewing) return;
+    this.#previewing = enabled;
+    if (!enabled) this.#previews.destroy();
+    this.#host.previews(enabled);
   }
 
   follow() {
@@ -197,6 +219,7 @@ export class Companion {
     this.#suspended = suspended;
     if (suspended) this.#window?.hide();
     else this.#window?.showInactive();
+    this.#syncPreviews();
     this.#roam(this.#favourite);
   }
 
@@ -259,15 +282,24 @@ export class Companion {
     window.once('ready-to-show', () => {
       if (!this.#suspended) window.showInactive();
     });
+    const reset = () => {
+      this.#ready = false;
+      this.#syncPreviews();
+      this.#roam(null);
+    };
     window.on('closed', () => {
       if (this.#window !== window) return;
       this.#window = null;
-      this.#roam(null);
+      reset();
     });
-    window.on('hide', () => this.#roam(this.#favourite));
-    window.on('show', () => this.#roam(this.#favourite));
-    window.webContents.on('did-start-loading', () => this.#roam(null));
-    window.webContents.on('render-process-gone', () => this.#roam(null));
+    const visibilityChanged = () => {
+      this.#syncPreviews();
+      this.#roam(this.#favourite);
+    };
+    window.on('hide', visibilityChanged);
+    window.on('show', visibilityChanged);
+    window.webContents.on('did-start-loading', reset);
+    window.webContents.on('render-process-gone', reset);
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     window.webContents.on('will-navigate', event => event.preventDefault());
     void window.loadFile(PAGE);
@@ -311,6 +343,7 @@ export class Companion {
     const { anchor, bounds } = this.#dock === 'free' ? companionBounds(this.#anchor, area, this.#cards) : dockedCompanion(area, owner, this.#cards);
     if (this.#dock === 'free') this.#anchor = anchor;
     this.#window!.setBounds(this.#sessionSize ? sessionBounds(anchor, area, this.#sessionSize) : bounds);
+    this.#previews.relocate(this.#window!);
     this.#guests?.relocate(area, this.#anchor);
   }
 
@@ -323,6 +356,7 @@ export class Companion {
     const { anchor, bounds } = movedCompanion(this.#window!.getBounds(), dx, dy, workArea, this.#cards);
     this.#anchor = anchor;
     this.#window!.setBounds(bounds);
+    this.#previews.relocate(this.#window!);
     this.#host.savePosition(this.#anchor);
   }
 }

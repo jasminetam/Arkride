@@ -112,6 +112,9 @@ export function OpenItems({ info, draft, cancel }: { info: SessionInfo; draft?: 
   const close = (item: OpenItem, resolved: boolean) => {
     void call('closeItem', id, item.version, resolved).then(() => notify(resolved ? 'Marked resolved' : 'Dismissed without marking done'));
   };
+  const dismissAll = () => {
+    void Promise.all(pending.map(item => call('closeItem', id, item.version, false))).then(() => notify('Dismissed without marking done'));
+  };
   const row = (item: OpenItem) => (
     <li key={item.id}>
       <div className="work-text">
@@ -144,9 +147,14 @@ export function OpenItems({ info, draft, cancel }: { info: SessionInfo; draft?: 
           <span aria-live="polite">{pending.length || draft ? `Draft to-dos · ${pending.length + Number(!!draft)}` : `To-dos · ${saved.length}`}</span>
         </button>
         {pending.length > 1 && (
-          <button type="button" className="link" disabled={mergingFiles} onClick={() => resume(pending)}>
-            Resume all
-          </button>
+          <>
+            <button type="button" className="link" disabled={mergingFiles} onClick={dismissAll}>
+              Dismiss all
+            </button>
+            <button type="button" className="link" disabled={mergingFiles} onClick={() => resume(pending)}>
+              Resume all
+            </button>
+          </>
         )}
       </div>
       {expanded && (

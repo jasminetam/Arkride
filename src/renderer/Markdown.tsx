@@ -74,7 +74,8 @@ const marked = new Marked({
     },
     // A file on disk: the page may not load it itself, so the main process reads it once it is in the page.
     image({ href, text }) {
-      if (/^(?!file:)(?:[a-z][\w+.-]+:|\/\/)/i.test(href)) return false;
+      // `//host/share` is a network folder: the page's policy loads no web picture anyway.
+      if (/^(?!file:)[a-z][\w+.-]+:/i.test(href)) return false;
       return `<img class="local-image" data-path="${escape(filePath(href))}" alt="${escape(text)}" tabindex="0" role="button">`;
     },
     code({ text, lang }) {

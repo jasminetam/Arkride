@@ -141,7 +141,7 @@
 .session-row > button:first-child { flex: 1; min-width: 0; padding: 5px 12px; gap: 9px; }
 .worker-row { color: var(--muted); }
 .worker-row > button:first-child { flex: 1; min-width: 0; padding: 3px 8px 3px calc(26px + var(--depth, 0) * 14px); gap: 9px; }
-.worker-row .icon-button { width: 24px; height: 24px; }
+.session-row .pin, .worker-row .icon-button { width: 24px; height: 24px; }
 .session-row:hover, .session-row[data-selected=true], .worker-row:hover, .worker-row[data-selected=true], .project-head[data-selected=true] { background: var(--raised); }
 .session-row[data-selected=true], .worker-row[data-selected=true], .project-head[data-selected=true] { color: var(--accent); }
 .session-row[data-greyed=true] { color: var(--muted); }
@@ -231,6 +231,16 @@
 
 /* Transcript */
 .transcript { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; }
+.transcript-bottom { position: sticky; bottom: 0; height: 0; }
+.scroll-newest {
+  position: absolute; left: 50%; translate: -50% 0; bottom: 12px; width: 30px; height: 30px;
+  justify-content: center; padding: 0; border-radius: 50%; box-shadow: 0 2px 6px rgb(0 0 0 / .25);
+}
+.scroll-newest .icon { rotate: 180deg; }
+.scroll-newest .unread {
+  position: absolute; top: -6px; left: 20px; min-width: 16px; padding: 0 4px; border-radius: 8px;
+  background: var(--accent); color: var(--on-accent); font-size: 11px; line-height: 16px;
+}
 .transcript-inner { max-width: 780px; margin: 0 auto; padding: 16px 20px 24px; display: flex; flex-direction: column; gap: 12px; }
 .transcript-inner > * { content-visibility: auto; contain-intrinsic-size: auto 40px; }
 .worker .transcript-inner { padding: 12px 14px 16px; gap: 9px; }
@@ -923,7 +933,10 @@
 .webui-options .check { padding: 3px 0; }
 .webui-options input { margin: 0; flex: none; }
 .webui-search { gap: 10px; }
-.settings .mcp, .mcp-editor .settings-panel { grid-template-columns: minmax(0, 1fr); }
+.settings .mcp, .mcp-editor .settings-panel, .tool-updates { grid-template-columns: minmax(0, 1fr); }
+.tool-updates .settings-heading { margin-bottom: 4px; }
+.tool-update { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 3px 12px; }
+.tool-update p { grid-column: 1 / -1; }
 .settings .mcp { gap: 18px; overflow-wrap: anywhere; }
 .mcp-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
 .mcp-toolbar strong { font-size: 16px; }

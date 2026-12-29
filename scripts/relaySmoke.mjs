@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { WebSocket } from 'ws';
+import { webpKeyframe } from '../src/shared/browserWebm.ts';
 import { relayReact } from './relayReact.mjs';
 
 const extension = resolve('dist/extension');
@@ -16,6 +17,9 @@ const executable = process.env.ARKRIDE_CHROMIUM || `${process.env['ProgramFiles(
 const fixture = frameOrigin => `<!doctype html><title>Relay test</title>
 <style>
 body {min-height:1200px}
+ header {position:absolute;top:0;right:0;width:30%;height:25vh;background:#2563eb;color:white;font: bold 4vw system-ui;display:grid;place-items:center}
+ header.second {background:#dc382a}
+ body:has(#agree:checked) header {background:#16834b}
 form {position:absolute;left:90px;top:90px}
 input[type=range] {position:absolute;left:90px;top:180px;width:420px;height:40px;margin:0}
 iframe {position:absolute;left:90px;top:260px;height:80px}
@@ -27,8 +31,18 @@ iframe {position:absolute;left:90px;top:260px;height:80px}
 <input type=range min=0 max=100 value=0 aria-label=Position oninput="document.querySelector('output').value='Position: '+value">
 <output>Position: 0</output>
 <form hidden toolname="fixture_form" tooldescription="Local fixture form"><input name="query"></form>
-<script>
-(document.modelContext ?? navigator.modelContext)?.registerTool({
+ <header></header>
+ <script>
+ const header = document.querySelector('header');
+ const second = location.pathname === '/two';
+ header.classList.toggle('second', second);
+ header.textContent = second ? 'Review' : 'Intake';
+ // Debugger infobars can change height. A thumbnail must never shrink the page to the capture width.
+ const originalWidth = innerWidth;
+ addEventListener('resize', () => {
+   if (innerWidth !== originalWidth) header.textContent = originalWidth + ' -> ' + innerWidth;
+ });
+ (document.modelContext ?? navigator.modelContext)?.registerTool({
   name: 'lookup',
   description: 'Look up a local fixture value',
   inputSchema: {type:'object', properties:{query:{type:'string'}}, required:['query']},
@@ -64,6 +78,51 @@ async function verifyVideo(run, tabId, bytes) {
   } finally {
     playback.server.close();
   }
+}
+
+async function verifyPreviews(evaluate, run, opened, output, firstId) {
+  // Collect by request, not arrival order: a capture may finish after the tool result.
+  await evaluate(`{
+    self.previewFrames = new Map();
+    self.enableFrames = start => {
+      const ready = Promise.withResolvers();
+      self.batch = ready.promise;
+      tools.setPreviews(frame => {
+        previewFrames.set(frame.id, frame);
+        if (previewFrames.has(start) && previewFrames.has(start + 1)) ready.resolve();
+      });
+    };
+    enableFrames(${firstId});
+  }`);
+  const pair = (action, args) => Promise.all(opened.map(tabId => run(action, { tabId, ...args })));
+  await pair('read');
+  await evaluate('batch.then(() => tools.setPreviews(null))');
+  await pair('check', { selector: '#agree' });
+  await evaluate(`enableFrames(${firstId + 4})`);
+  await pair('read');
+  const frames = await evaluate(`batch.then(async () => Promise.all([...previewFrames.values()].map(async frame => {
+    const bitmap = await createImageBitmap(new Blob([Uint8Array.fromBase64(frame.webp)], {type:'image/webp'}));
+    const ctx = new OffscreenCanvas(1,1).getContext('2d');
+    ctx.drawImage(bitmap,bitmap.width*0.9,bitmap.height*0.05,1,1,0,0,1,1);
+    bitmap.close();
+    return {...frame, pixel:Array.from(ctx.getImageData(0,0,1,1).data)};
+  })))`);
+  await evaluate('tools.setPreviews(null)');
+  await pair('uncheck', { selector: '#agree' });
+  assert.deepEqual(await pair('inspect', { selector: 'header', field: 'text' }), ['Intake', 'Review'], 'Preview capture resized the page');
+  assert.equal(frames.length, 4, 'Disabled requests must not deliver previews');
+  for (const { id, tabId, webp, pixel } of frames) {
+    const index = id - firstId;
+    assert([0, 1, 4, 5].includes(index));
+    assert.equal(tabId, opened[index % 2]);
+    assert(webp.length <= 256 * 1024);
+    const bytes = Buffer.from(webp, 'base64');
+    assert(webpKeyframe(bytes), 'Expected a lossy WebP keyframe');
+    await writeFile(join(output, `preview-${index % 2}-${index >= 4 ? 'checked' : 'initial'}.webp`), bytes);
+    const [red, green, blue] = pixel;
+    assert(index >= 4 ? green > red + 60 : index ? red > blue + 80 : blue > red + 80, `Wrong preview content for tab ${tabId} in frame ${index}: ${pixel}`);
+  }
+  console.log('Verified distinct foreground and background WebP previews');
 }
 
 // DevTools only bootstraps Arkride's own service worker. Never attach to a page target.
@@ -164,6 +223,8 @@ async function exercise({ attach }, origin, output) {
     console.log('Tabs', opened, 'group', groups[0].id, groups[0].title);
     const [tabId] = opened;
     await run('show', { tabId });
+    for (const tab of opened) assert.match(await run('inspect', { tabId: tab, selector: 'header', field: 'text' }), /^(Intake|Review)$/);
+    await verifyPreviews(evaluate, run, opened, output, id + 1);
     assert.match(await run('read', { tabId }), /Position: 0\b/);
     const entry = { tabId, selector: '#entry' };
     const agree = { tabId, selector: '#agree' };
@@ -283,6 +344,14 @@ async function serve(html) {
   const server = createServer((_, response) => response.writeHead(200, { 'Content-Type': 'text/html', 'Document-Policy': 'js-profiling' }).end(html));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
+  // Windows can allocate port 10080, which Chromium blocks as unsafe.
+  if (server.address().port === 10080) {
+    try {
+      return await serve(html);
+    } finally {
+      server.close();
+    }
+  }
   return { server, origin: `http://127.0.0.1:${server.address().port}` };
 }
 const remote = await serve('<!doctype html><p>Second origin</p>');

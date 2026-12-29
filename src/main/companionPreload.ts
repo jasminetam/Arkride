@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { CompanionBridge, CompanionState } from '../shared/companion.ts';
 
 const bridge: CompanionBridge = {
+  onPreview: listener => void ipcRenderer.on('companion:preview', (_event, tabId, preview) => listener(tabId, preview)),
   onState: listener => void ipcRenderer.on('companion:state', (_event, state: CompanionState) => listener(state)),
   ready: () => ipcRenderer.send('companion:ready'),
   open: sessionId => ipcRenderer.send('companion:open', sessionId),

@@ -1,6 +1,8 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type { McpScope, McpServer, McpServerInput, McpTransport } from '../shared/types.ts';
 
 /** omp's own `mcp.json` files; `project` is missing when no project is open. */
@@ -57,8 +59,8 @@ function read(file: string): McpFile {
 
 function write(file: string, data: McpFile) {
   mkdirSync(dirname(file), { recursive: true });
-  const next = `${file}.new`;
-  writeFileSync(next, `${JSON.stringify({ $schema: SCHEMA, ...data }, null, 2)}\n`);
+  const next = `${file}.${randomUUID()}.new`;
+  writeFileSync(next, `${JSON.stringify({ $schema: SCHEMA, ...data }, null, 2)}\n`, { flag: 'wx', mode: 0o600 });
   renameSync(next, file);
 }
 
@@ -70,6 +72,36 @@ function fileOf(files: McpFiles, scope: McpScope) {
 
 function entryOf(data: McpFile, name: string) {
   return data.mcpServers && Object.hasOwn(data.mcpServers, name) ? data.mcpServers[name] : undefined;
+}
+
+export interface McpLaunch {
+  command?: string;
+  args?: string[];
+  remote: boolean;
+  customRegistry: boolean;
+}
+
+function launch(entry: Entry): McpLaunch {
+  return {
+    command: entry?.command,
+    args: entry?.args,
+    remote: Boolean(entry?.url || (entry?.type && entry.type !== 'stdio')),
+    customRegistry: Object.keys(entry?.env ?? {}).some(key => /^(npm_config_registry|(?:pip|uv)_(?:extra_|default_)?index(?:_url)?)$/i.test(key)),
+  };
+}
+
+export function mcpLaunches(file: string) {
+  return Object.entries(read(file).mcpServers ?? {}).map(([name, entry]) => ({ name, launch: launch(entry) }));
+}
+
+/** Registry checks are asynchronous. Change only the checked argument in the latest file. */
+export function updateMcpArg(file: string, name: string, checked: McpLaunch, index: number, value: string) {
+  const data = read(file);
+  const entry = entryOf(data, name);
+  if (!entry?.args || !isDeepStrictEqual(launch(entry), checked)) return false;
+  entry.args[index] = value;
+  write(file, data);
+  return true;
 }
 
 const without = (list: string[] | undefined, name: string) => list?.filter(entry => entry !== name);

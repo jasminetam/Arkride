@@ -124,7 +124,7 @@ export interface SessionHost {
   /** The files the session works on may have changed. */
   filesChanged(session: Session): void;
   /** Something the user may want to come back for. */
-  attention(session: Session, text: string): void;
+  attention(session: Session, text: string, kind?: 'completion'): void;
 }
 
 interface Agent {
@@ -1597,7 +1597,8 @@ export class Session {
     if (completed && reports && latest && latest.startedAt === startedAt) {
       this.#setReports(reports.with(-1, { ...latest, completedAt: this.record.updatedAt }));
     } else this.#host.changed();
-    this.#host.attention(this, this.status === 'failed' ? 'The orchestrator stopped with an error' : 'The orchestrator is done');
+    if (this.status === 'failed') this.#host.attention(this, 'The orchestrator stopped with an error');
+    else if (completed && answered) this.#host.attention(this, 'The orchestrator is done', 'completion');
     this.#checkRun(); // Before omp may be closed below.
     this.#stopWhenIdle();
   }

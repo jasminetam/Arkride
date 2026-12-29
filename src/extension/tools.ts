@@ -12,6 +12,7 @@ import { forgetReact, reactAction } from './reactDiagnostics.ts';
 import { TabCapture } from './tabCapture.ts';
 import { openGroupedTab } from './tabGroups.ts';
 import { localId, publicId } from './tabIds.ts';
+import { TabPreviews, type PreviewSink } from './tabPreviews.ts';
 import { forgetWebmcp, webmcpAction, webmcpEvent } from './webmcp.ts';
 
 const OFF = 'Page control is off for this browser profile.';
@@ -22,6 +23,11 @@ const listeners = new Set<() => void>();
 /** Tabs this page attached the debugger to, with the timer that detaches it. */
 const attached = new Map<number, number>();
 const inputs = new Map<number, HeldInput>();
+const attaching = new Map<number, Promise<void>>();
+const previews = new TabPreviews(attachDebugger, tabId => {
+  // A tool may have taken over the attachment, including for a recording or held input.
+  if (attached.has(tabId) && !inputs.has(tabId)) detach(tabId);
+});
 const captures = new Map<number, TabCapture>();
 /** The dialogs that hold up their page, as told to the agent. Seen while the debugger is attached. */
 const dialogs = new Map<number, string>();
@@ -96,10 +102,17 @@ function targetActivity(signal: AbortSignal, tabId: number, tab: chrome.tabs.Tab
     publishActivity();
     signal.throwIfAborted();
   }
+  if (controllable(tab.url || tab.pendingUrl)) previews.start(working.id, tabId);
+  else previews.stop(tabId);
   if (!dialogs.has(tabId) && controllable(tab.url)) {
     working.overlay = true;
     void updateOverlay(tabId, working.activity);
   }
+}
+
+export function setPreviews(sink: PreviewSink | null) {
+  previews.setSink(sink);
+  if (sink && working?.tabId !== undefined && working.timer === undefined) previews.start(working.id, working.tabId);
 }
 
 // The switch
@@ -136,6 +149,7 @@ export async function init() {
     if (!attached.has(tabId)) return;
     clearTimeout(attached.get(tabId));
     attached.delete(tabId);
+    previews.stop(tabId);
     if (reason !== 'canceled_by_user') return;
     queue.clear('The user cancelled browser debugging, which turned page control off.');
     setControl(false);
@@ -170,6 +184,7 @@ export function run(id: number, input: unknown): Promise<BrowserToolContent[]> {
       return await act(args, signal);
     } finally {
       if (working?.signal === signal) {
+        if (working.tabId !== undefined) previews.finish(working.tabId);
         working.timer = self.setTimeout(() => {
           if (working?.signal === signal) clearActivity();
         }, 2000);
@@ -180,16 +195,19 @@ export function run(id: number, input: unknown): Promise<BrowserToolContent[]> {
 
 export function cancel(id: number) {
   queue.cancel(id);
+  previews.clear(id);
   if (working?.id === id) clearActivity();
 }
 
 /** The desktop is gone: nobody waits for the actions any more. */
 export function stop() {
+  previews.setSink(null);
   disconnect('Disconnected from Arkride desktop.');
 }
 
 function disconnect(reason: string) {
   queue.clear(reason);
+  previews.clear();
   clearActivity();
   for (const tabId of attached.keys()) detach(tabId);
   for (const tabId of pointed) void cursors(tabId, null).catch(() => {}); // The tab may be gone.
@@ -228,16 +246,31 @@ function detachIdle(tabId: number) {
   else detach(tabId);
 }
 
+/** Share only the Chrome attach request. Previewing needs neither focus emulation nor the layout delay. */
+async function attachDebugger(tabId: number) {
+  if (attached.has(tabId)) return;
+  const pending = attaching.get(tabId);
+  if (pending) return pending;
+  const request = chrome.debugger.attach({ tabId }, '1.3');
+  attaching.set(tabId, request);
+  try {
+    await request;
+    attached.set(tabId, self.setTimeout(detachIdle, IDLE, tabId));
+  } finally {
+    attaching.delete(tabId);
+  }
+}
+
 async function attach(tabId: number, signal: AbortSignal) {
   signal.throwIfAborted();
-  clearTimeout(attached.get(tabId));
-  let fresh = true;
+  let fresh = !inputs.has(tabId);
   try {
-    await chrome.debugger.attach({ tabId }, '1.3');
+    await attachDebugger(tabId);
   } catch (error) {
     if (!/already attached/i.test((error as Error).message)) throw error;
     fresh = false;
   }
+  clearTimeout(attached.get(tabId));
   attached.set(tabId, self.setTimeout(detachIdle, IDLE, tabId));
   if (!inputs.has(tabId)) inputs.set(tabId, new HeldInput());
   if (!captures.has(tabId)) captures.set(tabId, new TabCapture());

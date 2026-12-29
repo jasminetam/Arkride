@@ -104,6 +104,23 @@ const trim = text => text
   .replace(/^Matching skill → MUST read skill:\/\/<name> first\.\n<skills>\n[\s\S]*?^<\/skills>\n?/m, '')
   .replace(/^# Internal URLs\n[\s\S]*?(?=^# Tool Inventory$)/m, '');
 
+// Task workers still need skills. Leave unfamiliar sections and interleaved instructions intact.
+const taskUrls = '# Internal URLs\nSee help://read/urls. Read skill://<name> for instructions. Write agent://<id> to message; read for results, agent://peers for roster. local://<N>.log: spilled output; proc://<id>: job status/output.\n\n';
+const reference = /^# Internal URLs\r?\nMost FS\/bash tools resolve these; [^\r\n]*help:\/\/read\/urls\.\r?\n(?:(?:- (?:skill|agent|history|session|local|proc|ssh|issue|git|mcp|omp):\/\/|local:\/\/<N>\.log:|(?:- )?For yourself or a live child you spawned,)[^\r\n]*\r?\n|\r?\n)+(?=^# Tool Inventory$)/m;
+function trimTask(text) {
+  return text.replace(reference, section =>
+    section.length > taskUrls.length && ['skill', 'agent', 'local', 'proc'].every(scheme => section.includes('- ' + scheme + '://'))
+      ? taskUrls : section);
+}
+
+function workerPrompt(role, prompt) {
+  const shorten = role === 'task' ? trimTask : ['scout', 'sonic'].includes(role) ? trim : undefined;
+  if (!shorten) return;
+  const systemPrompt = Array.isArray(prompt) ? prompt.map(shorten) : shorten(prompt);
+  if (role === 'task' && (Array.isArray(prompt) ? prompt.every((block, i) => block === systemPrompt[i]) : prompt === systemPrompt)) return;
+  return { systemPrompt };
+}
+
 // Past its prompt cache a worker's context is paid in full again, and a large one costs on every request.
 function advice(thousands, minutes) {
   if (minutes > 60 && thousands > 20) return ', start a new one';
@@ -144,15 +161,13 @@ export default function (pi) {
     }
     if (ctx.agent.kind !== 'sub') return;
     // An override lasts until the next prompt, so it is given every time; the brief stays in the transcript.
-    const override = ['scout', 'sonic'].includes(ctx.agent.name?.toLowerCase())
-      ? { systemPrompt: Array.isArray(systemPrompt) ? systemPrompt.map(trim) : trim(systemPrompt) }
-      : undefined;
+    const override = workerPrompt(ctx.agent.name?.toLowerCase(), systemPrompt);
     if (briefed) return override;
     briefed = true;
     return { ...override, message: {
       customType: 'arkride-worker-brief',
       display: false,
-      content: 'Arkride worker: Follow assigned design and files; flag blockers and propose minimal changes to parent. Coordinate shared interfaces briefly via write agent://<name> if available. No spawning. On long multistep work, when you have the todo tool, keep your own list current, adding work as you find it. On long work without it, end the concise i intent of your regular tool calls with ": Progress: N%" (as in "Checking layout: Progress: 35%"): your estimate, 0 to 100, of how much of your whole assignment is done, lower if you found more. Never call a tool only to report it. For implementation, write tests; parent runs them. ' + ${JSON.stringify(TEST_COST)} + ' ' + ${JSON.stringify(TOOL_USE)} + ' Do assigned app checks. Send one concise final: paths, changed symbols, test targets, blockers, direct user changes and relevant evidence. No logs or diffs unless requested as deliverables.',
+      content: 'Arkride worker: Follow assigned design/files. Tell parent blockers and minimal proposed changes. Coordinate shared interfaces briefly via write agent://<name> if available. No spawning. Long multistep work: keep your todo list current, adding discoveries. Without the todo tool, end regular calls’ concise i intent with ": Progress: N%" (e.g. "Checking layout: Progress: 35%"). Estimate whole assignment completion 0–100; lower if scope grows. Never call tools just for progress. Implementers write tests; parent runs them. ' + ${JSON.stringify(TEST_COST)} + ' ' + ${JSON.stringify(TOOL_USE)} + ' Do assigned app checks. One concise final: paths, changed symbols, test targets, blockers, direct user changes and relevant evidence. Logs/diffs only if requested as deliverables.',
     } };
   });
   pi.on('input', ({ text }) => {

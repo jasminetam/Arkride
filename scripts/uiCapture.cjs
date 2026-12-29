@@ -11,7 +11,7 @@ const zoom = 0.75;
 const output = resolve(process.env.ARKRIDE_UI_OUTPUT || 'ui-results');
 
 // Start with a clean environment before Chromium opens the profile. Only remove it after Electron releases its locks.
-function launch() {
+function launch(transcript = false) {
   assert.ok(platform === 'win32' || platform === 'darwin', 'UI capture requires Windows or macOS');
   mkdirSync(output, { recursive: true });
   const home = mkdtempSync(join(tmpdir(), 'arkride-ui-'));
@@ -25,9 +25,20 @@ function launch() {
       defaults: { planner: { model: '', thinking: '' }, workers: [], approval: 'yolo' },
       webui: { url: '', model: '', toolIds: [], knowledgeIds: [], webSearch: false, approval: 'ask' },
     };
-    writeFileSync(join(data, 'arkride.json'), JSON.stringify({ projects: [], sessions: [], settings, webuiKey: '' }));
+    const projects = [];
+    const sessions = [];
+    if (transcript) {
+      const sessionFile = join(data, 'example.jsonl');
+      const messages = Array.from({ length: 40 }, (_, i) =>
+        JSON.stringify({ type: 'message', id: String(i), parentId: i ? String(i - 1) : null, message: { role: 'user', content: `Review sample ${i + 1}` } }),
+      );
+      writeFileSync(sessionFile, messages.join('\n'));
+      projects.push({ id: 'example', name: 'Example', path: home });
+      sessions.push({ ...settings.defaults, id: 'review', projectId: 'example', title: 'Sample review', updatedAt: 1, assistants: [], sessionFile });
+    }
+    writeFileSync(join(data, 'arkride.json'), JSON.stringify({ projects, sessions, settings, webuiKey: '' }));
     const system = platform === 'win32' ? { SystemRoot: process.env.SystemRoot, PATH: join(process.env.SystemRoot, 'System32') } : { PATH: '/usr/bin:/bin', SHELL: '/bin/sh' };
-    const result = spawnSync(process.execPath, [__filename, '--capture-child'], {
+    const result = spawnSync(process.execPath, [__filename, '--capture-child', ...(transcript ? ['--transcript'] : [])], {
       cwd: home,
       stdio: 'inherit',
       env: { ...system, HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home, TMPDIR: home, TEMP: home, TMP: home, ARKRIDE_DATA: data, ARKRIDE_UI_OUTPUT: output },
@@ -98,8 +109,54 @@ async function capture(window) {
   // The app's smallest window is larger than the zoomed one.
   window.setMinimumSize(0, 0);
   contents.setZoomFactor(zoom);
+  const transcript = process.argv.includes('--transcript');
+  if (transcript) {
+    window.setContentSize(860 * zoom, 720 * zoom, false);
+    await wait(`innerWidth === 860 && innerHeight === 720`);
+  }
   await click('.onboarding button.link', 'Skip for now');
   await wait(`document.querySelector('.stage') && document.querySelector('.sidebar')`);
+  if (transcript) {
+    // Startup opens the latest session. Let it finish before interacting with the transcript.
+    await wait(`document.querySelectorAll('.transcript .user').length === 40`);
+    const end = `box.scrollHeight - box.scrollTop - box.clientHeight < 1`;
+    const button = `box.querySelector('.scroll-newest')`;
+    await run(`void (window.box = document.querySelector('.transcript'))`);
+    await wait(`box.scrollTop > 0 && ${end}`);
+    assert.equal(await run(`!!${button}?.checkVisibility()`), false);
+    await run(`box.scrollTop -= 400`);
+    await wait(`${button}?.checkVisibility()`);
+    assert.equal(await run(`${button}.title`), 'Scroll to newest');
+    await run(`${button}.click()`);
+    await wait(`${end} && !${button}?.checkVisibility()`);
+    // Revealing an earlier message holds that row in place until the user takes over.
+    await run(`document.dispatchEvent(new CustomEvent('reveal-message', { detail: box.querySelector('.user').id.slice('origin-'.length) }))`);
+    await wait(`${button}?.checkVisibility()`);
+    await run(`${button}.click()`);
+    await wait(`${end} && !${button}?.checkVisibility()`);
+    const height = await run(`box.scrollHeight`);
+    await run(`box.firstElementChild.style.rowGap = '18px'`);
+    await wait(`box.scrollHeight > ${height} && ${end}`);
+    // Replies that arrive while reading further up are counted on the button; other items are not.
+    await run(`box.scrollTop -= 400`);
+    await wait(`${button}?.checkVisibility()`);
+    const session = await run(`window.arkride.call('openSession', 'review')`);
+    const arrived = [
+      { kind: 'text', text: 'First new reply' },
+      { kind: 'notice', level: 'info', text: 'Not a reply' },
+      { kind: 'text', text: 'Second new reply' },
+    ];
+    contents.send('push', { type: 'session', id: 'review', state: session, agents: { main: { length: 43, items: arrived.map((item, i) => [40 + i, item]) } } });
+    await wait(`box.textContent.includes('Second new reply')`);
+    await run(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+    writeFileSync(join(output, `${platform}-unread.png`), (await contents.capturePage()).toPNG());
+    await wait(`${button}.textContent === '2'`);
+    await run(`${button}.click()`);
+    await wait(`${end} && !${button}?.checkVisibility()`);
+    await run(`box.scrollTop -= 400`);
+    await wait(`${button}?.checkVisibility() && ${button}.textContent === ''`);
+    return;
+  }
   await shot('home', 1180);
   await shot('narrow');
   await click('.sidebar button', 'Settings');
@@ -134,7 +191,7 @@ try {
     });
     require('../dist/main/main.cjs');
   } else {
-    app.exit(launch());
+    app.exit(launch() || launch(true));
   }
 } catch (error) {
   fail(error);

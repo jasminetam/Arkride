@@ -1,3 +1,4 @@
+import type { BrowserPreview } from './browserPreview.ts';
 import { suggestionsPrompt } from './suggestions.ts';
 import type { AgentMeta, Item, OpenItem, ProgressReport, TodoPhase, UiRequest } from './types.ts';
 
@@ -66,6 +67,7 @@ export interface CompanionState extends CompanionSummary {
 }
 
 export interface CompanionBridge {
+  onPreview(listener: (tabId: number, preview: BrowserPreview | null) => void): void;
   onState(listener: (state: CompanionState) => void): void;
   /** Call once the listener is set; main answers with the current state. */
   ready(): void;
@@ -91,6 +93,25 @@ export interface CompanionBridge {
 
 /** Width and height of the pet's anchor square. */
 export const COMPANION_SIZE = 260;
+
+/** Largest uniform scale that fits all tiles, preferring a stack beside the pet on ties. */
+export function previewGrid(width: number, height: number, count: number) {
+  let columns = 0;
+  let rows = 0;
+  let scale = 0;
+  for (let across = 1; across <= count; across++) {
+    const horizontal = Math.min(1, width / (248 * across - 8));
+    if (horizontal <= scale) break;
+    const down = Math.ceil(count / across);
+    const fit = Math.min(horizontal, height / (166 * down - 8));
+    if (fit > scale) {
+      columns = across;
+      rows = down;
+      scale = fit;
+    }
+  }
+  return { columns, rows, scale, width: Math.min(width, Math.ceil((248 * columns - 8) * scale)), height: Math.min(height, Math.ceil((166 * rows - 8) * scale)) };
+}
 
 /** A live session, as far as the companion needs it. */
 export interface CompanionSession {

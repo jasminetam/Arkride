@@ -1,0 +1,182 @@
+.usage-chart {
+  --series: var(--accent);
+  container-type: inline-size;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.usage-legend,
+.usage-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.usage-chart strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+.usage-legend strong:first-child {
+  margin-right: auto;
+  font-size: 14px;
+}
+.usage-chart [data-series='Orchestrator'] {
+  --series: var(--md-blue);
+}
+.usage-chart [data-series='Workers'] {
+  --series: var(--ok);
+}
+.usage-legend [data-series],
+.usage-detail [data-series] {
+  white-space: nowrap;
+  color: var(--fg);
+}
+.usage-legend [data-series]::before,
+.usage-detail [data-series]::before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 5px;
+  border-radius: 2px;
+  background: var(--series);
+}
+.usage-chart .usage-spikes {
+  color: var(--warn);
+  white-space: nowrap;
+}
+.usage-spikes::before,
+.usage-bar[data-spike='true']::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+.usage-spikes::before {
+  margin: 0 6px 1px 10px;
+}
+.usage-plot {
+  position: relative;
+  margin: 34px 22px 56px 68px;
+  height: clamp(140px, 20vh, 260px);
+  font-size: 11px;
+}
+.usage-grid,
+.usage-bars {
+  display: flex;
+  position: absolute;
+  inset: 0;
+}
+.usage-grid {
+  flex-direction: column;
+  justify-content: space-between;
+}
+.usage-grid div {
+  height: 1px;
+  background: var(--line);
+}
+.usage-grid span {
+  position: absolute;
+  width: max-content;
+  white-space: nowrap;
+  right: calc(100% + 10px);
+  transform: translateY(-50%);
+}
+.usage-bars label {
+  display: flex;
+  flex: 1;
+  position: relative;
+  align-items: end;
+  justify-content: center;
+  border-radius: 3px;
+}
+.usage-bars input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.usage-bars label:has(:focus-visible) {
+  outline: 2px solid var(--fg);
+  outline-offset: 1px;
+}
+.usage-bar {
+  position: relative;
+  width: min(72%, 64px);
+  background: color-mix(in srgb, var(--series) 78%, var(--panel));
+  border-radius: 3px 3px 0 0;
+  pointer-events: none;
+}
+.usage-bars[data-grouped='true'] label {
+  gap: min(4%, 3px);
+}
+.usage-bars[data-grouped='true'] .usage-bar {
+  width: min(24%, 36px);
+  border-radius: 1px 1px 0 0;
+}
+.usage-bars [data-active='true'] {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: 0 2px var(--accent);
+}
+.usage-bars [data-active='true'] .usage-bar {
+  background: var(--series);
+}
+.usage-bar[data-spike='true']::before,
+.usage-unknown {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 4px);
+  transform: translateX(-50%);
+}
+.usage-unknown {
+  color: var(--fg);
+  font-weight: 600;
+}
+.usage-bar[data-spike='true'] .usage-unknown {
+  bottom: calc(100% + 12px);
+}
+.usage-axis span {
+  position: absolute;
+  top: calc(100% + 8px);
+  transform: translateX(-50%);
+  white-space: nowrap;
+  text-align: center;
+}
+.usage-detail {
+  border-top: 1px solid var(--line);
+  margin-top: 10px;
+  padding-top: 12px;
+  column-gap: clamp(12px, 2.5cqw, 36px);
+}
+.usage-detail > div:first-child {
+  margin-right: auto;
+}
+.usage-detail > div:not(:first-child) strong {
+  display: block;
+  font-size: 14px;
+}
+@container (max-width: 560px) {
+  .usage-bars[data-grouped='true'] label {
+    gap: 0;
+  }
+  .usage-bars[data-grouped='true'] .usage-bar {
+    width: 27%;
+    border-radius: 0;
+  }
+  .usage-axis span:nth-child(even) {
+    display: none;
+  }
+  .usage-detail > div:first-child {
+    flex-basis: 100%;
+  }
+}
+@container (max-width: 310px) {
+  .usage-axis span:not(:first-child, :last-child) {
+    display: none;
+  }
+}

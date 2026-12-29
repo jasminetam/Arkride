@@ -95,6 +95,26 @@ const firstCluster = widthOffset + 6;
 const clusterBytes = 21;
 const vint = 0x10000000;
 
+/** Lossy WebP carries a complete VP8 keyframe. Reuse it without decoding or re-encoding pixels. */
+export function webpKeyframe(bytes: Uint8Array) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (bytes.length < 12 || view.getUint32(0) !== 0x52494646 || view.getUint32(8) !== 0x57454250) return; // RIFF, WEBP
+  for (let offset = 12; offset + 8 <= bytes.length;) {
+    const size = view.getUint32(offset + 4, true);
+    const end = offset + 8 + size;
+    if (end > bytes.length) return;
+    if (view.getUint32(offset) === 0x56503820) return bytes.subarray(offset + 8, end); // VP8
+    offset = end + (size % 2);
+  }
+}
+
+export function decodeWebpKeyframe(data: string) {
+  const raw = atob(data);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = raw.charCodeAt(i);
+  return webpKeyframe(bytes);
+}
+
 export function vp8Size(data: Uint8Array) {
   if (data.length <= 10 || (data[0]! & 0x11) !== 0x10 || data[3] !== 0x9d || data[4] !== 1 || data[5] !== 0x2a) return;
   const width = data[6]! | ((data[7]! & 63) << 8);

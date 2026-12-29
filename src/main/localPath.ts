@@ -1,5 +1,5 @@
 import { realpath, stat } from 'node:fs/promises';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { extname, resolve } from 'node:path';
 import type { Shell } from 'electron';
 
 const windows = process.platform === 'win32';
@@ -25,27 +25,20 @@ function destination(href: string) {
   return path;
 }
 
-function inside(root: string, path: string) {
-  const rest = relative(root, path);
-  return rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest);
-}
-
-/** Model-written links can open folders but must never launch a file or its associated application. */
-export async function openLocalPath(href: string, project: string, temp: string, shell: Pick<Shell, 'openPath' | 'showItemInFolder'>) {
+/**
+ * Model-written links can name any local file or folder, but must never launch a file or its associated application.
+ * Relative paths start at `project`.
+ */
+export async function openLocalPath(href: string, project: string, shell: Pick<Shell, 'openPath' | 'showItemInFolder'>) {
   const path = destination(href);
   checkLocal(project);
   const full = resolve(project, path);
   checkLocal(full);
-  const root = inside(project, full) ? project : temp;
-  checkLocal(root);
-  if (!inside(root, full)) throw new Error('The path is outside the project and temporary folder');
-  const canonical = await realpath(root);
-  checkLocal(canonical);
   const target = await realpath(full);
   checkLocal(target);
-  if (!inside(canonical, target)) throw new Error('The path is outside the project and temporary folder');
   const info = await stat(target);
-  if (info.isFile()) return shell.showItemInFolder(target);
+  // macOS apps and installers are folders that opening would launch, so a folder with an extension is only shown.
+  if (info.isFile() || (process.platform === 'darwin' && info.isDirectory() && extname(target))) return shell.showItemInFolder(target);
   if (!info.isDirectory()) throw new Error('Not a regular file or folder');
   const error = await shell.openPath(target);
   if (error) throw new Error(error);

@@ -619,6 +619,32 @@ test('a successful answer records completion when the session settles back to id
   assert.equal(session.record.completedAt, session.record.updatedAt);
 });
 
+test('only a settled orchestrator answer announces completion, not the last worker or a repeated settlement', async t => {
+  const { host, session, receive } = await fakeSession(t);
+  const alerts: string[] = [];
+  host.attention = (_session, text, kind) => alerts.push(kind ?? text);
+  await receive({ type: 'session_settled' });
+  const worker = (status: string) => receive({ type: 'subagent_lifecycle', payload: { id: 'A', agent: 'task', status } });
+  await worker('started');
+  assert.equal(session.hasWork, true);
+  await worker('completed');
+  assert.equal(session.hasWork, false);
+  await receive({ type: 'session_settled' });
+  assert.deepEqual(alerts, []);
+
+  await session.prompt('Finish');
+  await receive({ type: 'message_end', message: { role: 'assistant', content: 'Done', stopReason: 'stop' } });
+  assert.deepEqual(alerts, []);
+  await receive({ type: 'session_settled' });
+  await receive({ type: 'session_settled' });
+  assert.deepEqual(alerts, ['completion']);
+
+  await session.prompt('Continue');
+  await receive({ type: 'prompt_result', status: 'error', error: { message: 'Stopped' } });
+  await receive({ type: 'session_settled' });
+  assert.deepEqual(alerts, ['completion', 'The orchestrator stopped with an error']);
+});
+
 test('pet handoffs require successful workers and completion requires a settled final answer', async t => {
   const { host, receive } = await fakeSession(t);
   const cues: string[] = [];
@@ -1284,23 +1310,20 @@ test('MCP files round-trip without showing secrets or losing unknown fields', as
   assert.equal(await readFile(files.user, 'utf8'), '{ broken');
 });
 
-test('a reply picture is read only from the project and the allowed folders', async t => {
+test('a reply picture is read from any local folder, but only if it is a picture', async t => {
   const folder = await mkdtemp(join(tmpdir(), 'arkride-'));
   t.after(() => rm(folder, { recursive: true }));
-  const [project, temp, outside] = ['project', 'temp', 'outside'].map(name => join(folder, name)) as [string, string, string];
-  for (const path of [project, temp, outside]) await mkdir(path);
-  for (const path of [join(project, 'a.png'), join(temp, 'b b.JPG'), join(outside, 'c.png'), join(project, 'secret.txt')]) await writeFile(path, 'hi');
+  const [project, outside] = ['project', 'outside'].map(name => join(folder, name)) as [string, string];
+  for (const path of [project, outside]) await mkdir(path);
+  for (const path of [join(project, 'a.png'), join(outside, 'b b.JPG'), join(project, 'secret.txt')]) await writeFile(path, 'hi');
   await symlink(outside, join(project, 'link'), 'junction');
-  const read = (path: string) => readImage(path, project, [temp]);
+  const read = (path: string) => readImage(path, project);
 
   assert.equal(await read('a.png'), 'data:image/png;base64,aGk=');
-  assert.equal(await read(join(temp, 'b b.JPG').replaceAll('\\', '/')), 'data:image/jpeg;base64,aGk=');
-  await assert.rejects(read('../outside/c.png'), /outside/);
-  await assert.rejects(read(join(outside, 'c.png')), /outside/);
-  await assert.rejects(read('link/c.png'), /outside/);
+  for (const path of [join(outside, 'b b.JPG').replaceAll('\\', '/'), '../outside/b b.JPG', 'link/b b.JPG']) {
+    assert.equal(await read(path), 'data:image/jpeg;base64,aGk=', path);
+  }
   await assert.rejects(read('secret.txt'), /Only png/);
-  // A UNC path means nothing to other systems.
-  if (process.platform === 'win32') await assert.rejects(read('\\\\host\\share\\x.png'), /Network/);
 });
 
 test('a newer build is offered only once it is whole', async t => {

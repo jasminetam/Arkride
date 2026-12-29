@@ -8,7 +8,22 @@ Open **Missions** in the title bar. Choose a project and session once, then swit
 - [Review](review.md) — review changes and feedback.
 - [Workspace](workspace.md) — manage checkpoints and previews.
 - [Dispatch](dispatch.md) — manage the queue, schedules and limits.
+- [Performance](#project-performance) — see token usage and estimated cost across a project (desktop only).
 - [Teams](teams.md) — choose presets and manage project memory.
+
+### Project performance
+
+Open **Missions → Performance** and choose a project. **Overall** includes saved sessions and their workers, regardless of which session you last selected. Choose **Refresh** to pick up newly saved usage. Changing filters uses the same report.
+
+Choose **Orchestrator** or **Workers** to see only that role’s requests, tokens, cache use, estimated cost and spikes. The overall token count and each role’s share of it stay visible for comparison.
+
+**24 hours** shows hourly totals through the current, incomplete hour. **7 days** (the default) and **30 days** group those hours into consecutive 24-hour periods ending at the end of the current hour, not at midnight. Select a period to inspect its local times and totals.
+
+Switch between **Tokens** and **Estimated cost** to compare usage. In **Overall**, each period has three bars on the same scale, from left to right: **Orchestrator**, **Workers**, **Overall**. Choose a single role to see just its bar for each period.
+
+Spike markers follow the selected scope: the combined total in **Overall**, or the selected role alone. A spike is a positive local peak at least twice the average of the other periods in view, including idle periods. A single burst among idle periods counts. Equal peaks in a continuous run count once.
+
+Tokens include fresh input, output and cache writes. Worker tokens are part of that total. Cache reads appear separately. The cache hit rate is the share of input served from cache, counting fresh input, cache writes and cache reads in the denominator. USD estimates come from saved usage, not invoices. Requests without a positive estimate still count toward usage but not cost.
 
 ### Missions in Chrome and Edge
 
@@ -38,7 +53,7 @@ It is also instructed to end its reply with up to three next steps. The latest o
 
 **Draft to-dos** stay beside the conversation as you scroll, or above the message box in a narrow pane. They include unfinished tasks from the orchestrator’s checklist, even after an interruption, and blockers or missing checks reported in a reply. To write your own, click the pin on a reply. Select text first to start with that excerpt.
 
-**Save as to-do** keeps an item for later without a warning when you finalize. **Do now** sends that task to the orchestrator immediately, leaving your message box untouched. The task stays pending until resolved, dismissed or saved for later. **Resume all** puts pending tasks in the message box without sending. The item menu lets you do that for one task, return to its message, mark it resolved or dismiss it.
+**Save as to-do** keeps an item for later without a warning when you finalize. **Do now** sends that task to the orchestrator immediately, leaving your message box untouched. The task stays pending until resolved, dismissed or saved for later. **Resume all** puts pending tasks in the message box without sending. **Dismiss all** clears the pending tasks without marking them done and leaves saved to-dos alone. The item menu lets you resume one task, return to its message, mark it resolved or dismiss it.
 
 A session is named after its first message. The orchestrator is instructed to rename it only when the topic has moved on or that message does not name it, and `/clear` starts a new name.
 
@@ -67,6 +82,10 @@ Turn on **Show the desktop companion** in **Settings → omp** (off by default, 
 **Open or draft.** Click the pet to open Arkride on the session it shows. Double-click or choose **Quick prompt** from its right-click menu to type a message. You can also drop up to 32 files from disk onto the pet. Check the destination, then press Enter or choose **Review in Arkride** to add the text and attachments to the unsent draft. Shift+Enter adds a line. With no session showing, the destination is the current Arkride composer. Finish setup and open a project first. Nothing sends until you send it in Arkride.
 
 **Check progress.** A question comes first, with a gentle wave. Otherwise you see work in progress, then a finish or failure since you last looked at Arkride. The most recent session wins a tie. Click the main card for the list. When workers or sessions run together, up to two more cards appear beside the pet, stacked on narrow screens. Click one to open its session details. Check verification requests, to-dos, suggestions, workers and the latest report. Choose **Draft to-do**, then **Save** to keep a task for later. Type an answer or select a choice, then **Send advice**. For approvals or secrets, choose **Open in Arkride**. Choose **Collapse** to return to the pet.
+
+**Watch browser work.** With **Page control** on, each Chrome or Edge tab Arkride works in gets its own live thumbnail beside the pet, even in the background. Each shows the tab number and action. Clicks pass through to the window underneath. When the action finishes, the last couple of seconds replay once without sound, then the thumbnail disappears.
+
+Previews can show private page content. Arkride keeps these frames in memory on this computer, not in the chat or a saved recording. Choose **Hide companion** before sharing your screen to stop previews without interrupting work. **Focus mode** and **Pocket mode** don’t hide previews.
 
 **Resize the panel.** Choose **S**, **M** or **L** in the **Sessions** header. Arkride starts with medium (**M**) and remembers your choice. Only the expanded panel changes size. The pet and progress cards stay the same size.
 
@@ -126,12 +145,14 @@ These reactions use activity Arkride observes while the companion is on, not you
 
 ## Projects
 
-The sidebar shows shortcuts above the project list and hides empty groups. Each session appears in the first group it qualifies for below and stays listed under its project.
+The sidebar shows shortcuts above the project list and hides empty groups. Sessions stay listed under their projects and appear in the first activity group they qualify for:
 
 - **Needs Input** takes priority whenever a session needs your response.
 - **Active Sessions** shows running or waiting sessions, including those where only a worker is running.
-- **Unread** shows sessions with updates you haven't read.
-- **Recently Completed** shows up to five remaining completed sessions, newest completion time first. Older sessions without a recorded completion time may not appear.
+- **Unread** shows unfinished sessions with updates you haven't read.
+- **Recently Completed** shows every completed session with unread updates, newest completion first. If there are fewer than three, Arkride fills the remaining spots with the most recently completed sessions you've read, up to three sessions total. Older sessions without a recorded completion time may not appear.
+
+**Pinned Sessions** lists your pins separately, most recent pin first. Choose **Pin session** or **Unpin session** on a session under its project or on a sidebar shortcut. Pins are saved locally and don't change which activity group a session appears in.
 
 Use **Collapse all projects** to fold the entire project list at once.
 

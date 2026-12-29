@@ -211,7 +211,7 @@ function boxPlace(key: string, initially: boolean): Place {
  * Follows the end of a scrolling box while `initially` or the user keeps it there. Its first child is what grows.
  * With a `place`, the box comes back as it was left.
  */
-function useFollow(initially: boolean, place: Place) {
+function useFollow(initially: boolean, place: Place, setAway?: (away: boolean) => void) {
   const ref = useRef<HTMLDivElement>(null);
   const pinned = useRef(initially);
   /** Set while the kept place is put back, until it is there or the user takes over: scrolls are then not the user's. */
@@ -219,15 +219,44 @@ function useFollow(initially: boolean, place: Place) {
   const adjusted = useRef<number | null>(null);
   const latest = useRef(place);
   latest.current = place;
-  const hold = useCallback((target: HTMLElement, offset?: number) => {
-    const element = ref.current!;
+  const cancelRestore = useCallback(() => {
     restoring.current?.done?.();
-    restoring.current = holdRow(element, target, offset);
-    restoring.current.put();
-    pinned.current = atEnd(element);
-    adjusted.current = element.scrollTop;
-    latest.current.note(element, pinned.current);
+    restoring.current = null;
+    adjusted.current = null;
   }, []);
+  const note = useCallback(
+    (element: HTMLElement, following: boolean) => {
+      pinned.current = following;
+      setAway?.(!following);
+      latest.current.note(element, following);
+    },
+    [setAway],
+  );
+  const scrollToEnd = useCallback(
+    (element: HTMLElement) => {
+      element.scrollTop = element.scrollHeight;
+      // A transcript's estimated row heights can change before this scroll event arrives.
+      if (setAway) adjusted.current = element.scrollTop;
+    },
+    [setAway],
+  );
+  const newest = () => {
+    const element = ref.current!;
+    cancelRestore();
+    scrollToEnd(element);
+    note(element, true);
+  };
+  const hold = useCallback(
+    (target: HTMLElement, offset?: number) => {
+      const element = ref.current!;
+      cancelRestore();
+      restoring.current = holdRow(element, target, offset);
+      restoring.current.put();
+      adjusted.current = element.scrollTop;
+      note(element, atEnd(element));
+    },
+    [cancelRestore, note],
+  );
   useLayoutEffect(() => {
     const element = ref.current!;
     const found = latest.current.find(element);
@@ -238,9 +267,7 @@ function useFollow(initially: boolean, place: Place) {
     }
     const finish = () => {
       if (!restoring.current) return;
-      restoring.current.done?.();
-      restoring.current = null;
-      adjusted.current = null;
+      cancelRestore();
       pinned.current = atEnd(element);
     };
     for (const type of INPUTS) element.addEventListener(type, finish, { passive: true });
@@ -249,7 +276,8 @@ function useFollow(initially: boolean, place: Place) {
       if (restoring.current) {
         if (restoring.current.put()) finish();
         else adjusted.current = element.scrollTop;
-      } else if (pinned.current) element.scrollTop = element.scrollHeight;
+      } else if (pinned.current) scrollToEnd(element);
+      setAway?.(!atEnd(element));
     });
     observer.observe(element);
     observer.observe(element.firstElementChild!);
@@ -260,17 +288,13 @@ function useFollow(initially: boolean, place: Place) {
       if (!restoring.current) latest.current.note(element, pinned.current);
       restoring.current = null;
     };
-  }, [place.key]);
+  }, [place.key, cancelRestore, scrollToEnd, setAway]);
   const onScroll = ({ currentTarget: element }: UIEvent<HTMLDivElement>) => {
-    if (restoring.current) {
-      if (adjusted.current === element.scrollTop) return;
-      restoring.current.done?.();
-      restoring.current = null;
-    }
-    pinned.current = atEnd(element);
-    latest.current.note(element, pinned.current);
+    if (adjusted.current === element.scrollTop) return;
+    cancelRestore();
+    note(element, atEnd(element));
   };
-  return { scroll: { ref, onScroll }, hold };
+  return { scroll: { ref, onScroll }, hold, newest };
 }
 
 /** A box that comes back scrolled as it was left, and does not follow its end. */
@@ -923,7 +947,13 @@ function TranscriptBody({ memory, items, workers = NO_WORKERS, parent = 'Orchest
     }
     return { rows, visible };
   }, [items, keys, start]);
-  const { scroll, hold } = useFollow(true, transcriptPlace(memory, visible));
+  const [away, setAway] = useState(false);
+  const { scroll, hold, newest } = useFollow(true, transcriptPlace(memory, visible), setAway);
+  // How many items there were when the end was last in view; replies after that are unread.
+  const [seen, setSeen] = useState(items.length);
+  if (!away && seen !== items.length) setSeen(items.length);
+  const unread = away ? items.slice(seen).filter(item => item.kind === 'text').length : 0;
+  const newestLabel = unread ? `Scroll to newest, ${unread} new` : 'Scroll to newest';
   const onScroll = (event: UIEvent<HTMLDivElement>) => {
     scroll.onScroll(event);
     const element = event.currentTarget;
@@ -1027,6 +1057,14 @@ function TranscriptBody({ memory, items, workers = NO_WORKERS, parent = 'Orchest
         })}
         {unheard && <Quiet items={items} memory={memory} />}
       </div>
+      {away && (
+        <div className="transcript-bottom">
+          <button type="button" className="scroll-newest" title={newestLabel} aria-label={newestLabel} onClick={newest}>
+            <Icon name="send" />
+            {unread > 0 && <span className="unread">{unread > 99 ? '99+' : unread}</span>}
+          </button>
+        </div>
+      )}
     </div>
   );
 }

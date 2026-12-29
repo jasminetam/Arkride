@@ -6,6 +6,9 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { origin } from './nativeBrowser.ts';
 import { browserResult } from './browserExport.ts';
 import { BROWSER_MAX_REQUEST_BYTES, type BrowserToolArgs, type BrowserToolContent, type BrowserAccess, type BrowserStatus, type Endpoint, type Profile, type TabState } from '../shared/browser.ts';
+import { browserActionLabel } from '../shared/browserActivity.ts';
+import { BROWSER_PREVIEW_MAX_LENGTH, type BrowserPreview } from '../shared/browserPreview.ts';
+import { vp8Size, webpKeyframe } from '../shared/browserWebm.ts';
 import type { Push } from '../shared/types.ts';
 const host = '127.0.0.1';
 const maxQueuedBytes = 64 * 1024 * 1024;
@@ -45,6 +48,25 @@ function isContent(value: unknown): value is BrowserToolContent[] {
   );
 }
 
+interface PreviewRequest {
+  socket: WebSocket;
+  tabId?: number;
+  label: string;
+  frame?: BrowserPreview;
+  replay?: NodeJS.Timeout;
+  expiry?: NodeJS.Timeout;
+}
+
+function isWebp(data: unknown): data is string {
+  if (typeof data !== 'string' || data.length > BROWSER_PREVIEW_MAX_LENGTH || data.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return false;
+  const bytes = Buffer.from(data, 'base64');
+  if (bytes.length < 12 || bytes.readUInt32LE(4) !== bytes.length - 8) return false;
+  const frame = webpKeyframe(bytes);
+  const size = frame && vp8Size(frame);
+  // Bound decoded memory too, allowing high-DPI captures of the 480 × 300 thumbnail.
+  return !!size && size.width * size.height <= 4 * 1024 * 1024;
+}
+
 interface PendingTool {
   socket: WebSocket;
   resolve(content: BrowserToolContent[]): void;
@@ -66,10 +88,70 @@ export class BrowserBridge {
   #tools = new Map<number, PendingTool>();
   #lastTool = 0;
 
-  constructor(call: Call, onConnect: () => void, changed: () => void = () => {}) {
+  #previewEnabled = false;
+  #previews = new Map<number, PreviewRequest>();
+  #preview?: (tabId: number, preview: BrowserPreview | null) => void;
+
+  constructor(call: Call, onConnect: () => void, changed: () => void = () => {}, preview?: (tabId: number, preview: BrowserPreview | null) => void) {
+    this.#preview = preview;
     this.#changed = changed;
     this.#call = call;
     this.#onConnect = onConnect;
+  }
+
+  setPreviews(enabled: boolean) {
+    if (this.#previewEnabled === enabled) return;
+    this.#previewEnabled = enabled;
+    if (!enabled) this.#clearPreviews();
+    const text = JSON.stringify({ previews: enabled });
+    for (const { socket } of this.#workers.values()) send(socket, text);
+  }
+
+  #dropPreview(id: number) {
+    const request = this.#previews.get(id);
+    if (!request) return;
+    this.#previews.delete(id);
+    clearTimeout(request.replay);
+    clearTimeout(request.expiry);
+    if (request.frame) this.#preview?.(request.frame.tabId, null);
+  }
+
+  #clearPreviews(socket?: WebSocket, state?: TabState) {
+    for (const [id, request] of this.#previews) {
+      if (socket && request.socket !== socket) continue;
+      if (state?.control && (request.tabId === undefined || state.tabs.some(tab => tab.id === request.tabId))) continue;
+      this.#dropPreview(id);
+    }
+  }
+
+  #receivePreview(socket: WebSocket, state: TabState, { id, tabId, webp }: { id: number; tabId: number; webp: unknown }) {
+    const request = this.#previews.get(id);
+    if (!request || request.socket !== socket || request.frame?.replay || !state.control || !state.tabs.some(tab => tab.id === tabId)) return;
+    if (request.tabId !== undefined && request.tabId !== tabId) return;
+    if (!isWebp(webp)) return;
+    if (!request.frame) {
+      // Open and implicit actions only know their actual target once the worker starts them.
+      request.tabId = tabId;
+      for (const [otherId, other] of this.#previews) {
+        if (other.frame?.tabId !== tabId) continue;
+        if (other.socket !== socket || otherId > id) return this.#dropPreview(id);
+        this.#dropPreview(otherId);
+      }
+    }
+    request.frame = { tabId, label: request.label, webp };
+    this.#preview?.(tabId, request.frame);
+  }
+
+  #finishPreview(id: number) {
+    const request = this.#previews.get(id);
+    if (!request || request.replay) return;
+    // The last in-flight capture can arrive just after the tool result.
+    request.replay = setTimeout(() => {
+      if (!request.frame) return this.#dropPreview(id);
+      request.frame = { ...request.frame, replay: true };
+      this.#preview?.(request.frame.tabId, request.frame);
+    }, 500);
+    request.expiry = setTimeout(() => this.#dropPreview(id), 3000);
   }
 
   get connected() {
@@ -103,6 +185,7 @@ export class BrowserBridge {
         const worker = this.#workers.get(id);
         this.#workers.delete(id);
         if (worker) {
+          this.#clearPreviews(worker.socket);
           this.#paired.delete(worker.socket);
           this.#subscribers.delete(worker.socket);
           worker.socket.close(1008);
@@ -110,6 +193,10 @@ export class BrowserBridge {
       } else if (action === 'on' || action === 'off') {
         const worker = this.#workers.get(id);
         if (!worker || selected !== id) throw new Error('The selected browser changed or disconnected.');
+        if (action === 'off') {
+          worker.state = { ...worker.state, control: false };
+          this.#clearPreviews(worker.socket);
+        }
         send(worker.socket, JSON.stringify({ control: action === 'on' }));
       } else throw new Error('Unknown browser action');
     }
@@ -159,6 +246,7 @@ export class BrowserBridge {
     this.#endpoint = undefined;
     this.#access = { profiles: [] };
     this.#requests.clear();
+    this.#clearPreviews();
     this.#workers.clear();
     this.#paired.clear();
     this.#subscribers.clear();
@@ -198,6 +286,7 @@ export class BrowserBridge {
       clearTimeout(timer);
       clearInterval(heartbeat);
       stream.off('data', limit);
+      this.#clearPreviews(socket);
       this.#paired.delete(socket);
       this.#subscribers.delete(socket);
       if (profile && this.#workers.get(profile)?.socket === socket) {
@@ -236,7 +325,11 @@ export class BrowserBridge {
             return socket.close(1008);
           }
           profile = id;
-          this.#workers.get(id)?.socket.terminate();
+          const previous = this.#workers.get(id);
+          if (previous) {
+            this.#clearPreviews(previous.socket);
+            previous.socket.terminate();
+          }
           this.#workers.set(id, { socket, state: { profile: id, tabs: [], control: false } });
         }
         clearTimeout(timer);
@@ -250,6 +343,7 @@ export class BrowserBridge {
         this.#paired.add(socket);
         send(socket, JSON.stringify(authorize ? { ready: true, resume: token } : { ready: true }));
         if (profile) {
+          if (this.#previewEnabled) send(socket, '{"previews":true}');
           // Application frames, not TCP keepalives, keep a Manifest V3 worker alive.
           heartbeat = setInterval(() => send(socket, '{"heartbeat":true}'), 20000);
           this.#changed();
@@ -260,6 +354,7 @@ export class BrowserBridge {
       if (profile) {
         const worker = this.#workers.get(profile);
         if (worker?.socket !== socket) return socket.terminate();
+        if (message?.preview) return this.#receivePreview(socket, worker.state, message.preview);
         if (typeof message?.subscribed === 'boolean') {
           if (message.subscribed) this.#subscribers.add(socket);
           else this.#subscribers.delete(socket);
@@ -268,6 +363,7 @@ export class BrowserBridge {
         if (message?.tabs) {
           if (!Array.isArray(message.tabs) || typeof message.control !== 'boolean' || !message.tabs.every((tab: unknown) => isTab(tab))) return socket.close(1008);
           worker.state = { profile, tabs: message.tabs, control: message.control };
+          this.#clearPreviews(socket, worker.state);
           if (profile === this.#access.selected) this.#changed();
           return;
         }
@@ -289,11 +385,16 @@ export class BrowserBridge {
   }
 
   #toolResult(socket: WebSocket, { id, content, error }: { id?: unknown; content?: unknown; error?: unknown }) {
-    const tool = this.#tools.get(id as number);
+    if (typeof id !== 'number') return;
+    const tool = this.#tools.get(id);
     if (tool?.socket !== socket) return;
     if (typeof error === 'string') tool.reject(new Error(error));
     else if (isContent(content)) tool.resolve(content);
-    else tool.reject(new Error('The browser sent an invalid result'));
+    else {
+      this.#dropPreview(id);
+      return tool.reject(new Error('The browser sent an invalid result'));
+    }
+    this.#finishPreview(id);
   }
 
   /** Explicit tab handles never fall back to the current profile, even after a disconnect. */
@@ -311,6 +412,7 @@ export class BrowserBridge {
     const id = ++this.#lastTool;
     const { promise, resolve, reject } = Promise.withResolvers<BrowserToolContent[]>();
     const cancel = (reason: string) => {
+      this.#dropPreview(id);
       send(socket, JSON.stringify({ toolCancel: id }));
       reject(new Error(reason));
     };
@@ -318,6 +420,9 @@ export class BrowserBridge {
     const timer = setTimeout(() => cancel('The browser did not answer within 60 seconds'), toolTimeout);
     signal.addEventListener('abort', onAbort);
     this.#tools.set(id, { socket, resolve, reject });
+    if (this.#previewEnabled && worker?.state.control && action !== 'list' && action !== 'devices') {
+      this.#previews.set(id, { socket, tabId: action === 'open' ? undefined : args.tabId, label: browserActionLabel(args) });
+    }
     send(socket, JSON.stringify({ tool: { id, args } }));
     try {
       return browserResult(action, await promise, signal);

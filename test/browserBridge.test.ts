@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { on, once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import type { BrowserAccess, Endpoint } from '../src/shared/browser.ts';
+import type { BrowserPreview } from '../src/shared/browserPreview.ts';
 import { test, type TestContext } from 'node:test';
 import { setImmediate as settled } from 'node:timers/promises';
 import { WebSocket } from 'ws';
@@ -10,6 +11,7 @@ import { BrowserBridge, dispatch } from '../src/main/browserBridge.ts';
 const origin = 'chrome-extension://pofolhlbhhegndbgbpmfeebplbhcepcj';
 
 function fixture(t: TestContext) {
+  const previews: [number, BrowserPreview | null][] = [];
   const calls: string[] = [];
   const handlers = {
     record: (name: string) => {
@@ -24,9 +26,11 @@ function fixture(t: TestContext) {
   const bridge = new BrowserBridge(
     (method, args) => dispatch(handlers, method, args),
     () => connections++,
+    undefined,
+    (tabId, preview) => previews.push([tabId, preview]),
   );
   t.after(() => bridge.stop());
-  return { bridge, calls, connections: () => connections };
+  return { bridge, calls, previews, connections: () => connections };
 }
 
 async function open({ port }: Endpoint, path = '/arkride', headers: Record<string, string> = { origin }) {
@@ -248,6 +252,167 @@ test('profile selection survives unrelated calls, attached tabs route to the own
   await next(first);
   bridge.stop();
   await moved;
+});
+
+const webp = 'UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA';
+
+async function publish(socket: WebSocket, ids: number[], control = true) {
+  const tabs = ids.map((id, index) => ({ id, current: index === 0, title: 'Private title', url: 'https://example.org/private' }));
+  socket.send(JSON.stringify({ tabs, control }));
+  await reply(socket, { id: 1, method: 'count', args: [] });
+}
+
+async function enable(bridge: BrowserBridge, ...sockets: WebSocket[]) {
+  const enabled = sockets.map(next);
+  bridge.setPreviews(true);
+  for (const message of enabled) assert.deepEqual(await message, { previews: true });
+}
+
+function frame(socket: WebSocket, id: number, tabId: number, data = webp) {
+  socket.send(JSON.stringify({ preview: { id, tabId, webp: data, label: 'Private title', replay: true } }));
+}
+
+test('only the worker acting on a tab can preview it; each tab replays and expires independently', async t => {
+  const { bridge, previews } = fixture(t);
+  const endpoint = await bridge.start({ profiles: [] });
+  const { socket } = await approve(bridge, endpoint);
+  const other = (await approve(bridge, endpoint)).socket;
+  await publish(socket, [1, 2]);
+  await publish(other, [3]);
+  await enable(bridge, socket, other);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { signal } = new AbortController();
+  const reading = bridge.tool({ action: 'read' }, signal);
+  const a = (await next(socket)).tool.id;
+  const typing = bridge.tool({ action: 'type', tabId: 3, text: 'private' }, signal);
+  const b = (await next(other)).tool.id;
+  frame(other, a, 3);
+  frame(socket, a, 3);
+  frame(socket, a + 100, 1);
+  frame(socket, a, 1, webp.slice(4));
+  frame(socket, a, 1, webp.replace('VlA4', 'AAAA'));
+  frame(socket, a, 1, webp + 'A'.repeat(256 * 1024));
+  frame(socket, a, 1);
+  frame(socket, a, 2);
+  socket.send(JSON.stringify({ toolResult: { id: a, content: [] } }));
+  assert.deepEqual(await reading, []);
+  const live = { tabId: 1, label: 'Reading the page', webp };
+  await publish(other, [3, 4]);
+  assert.deepEqual(previews, [[1, live]]);
+  t.mock.timers.tick(499);
+  frame(socket, a, 1);
+  await publish(socket, [1, 2]);
+  assert.deepEqual(previews[1], [1, live]);
+  frame(other, b, 4);
+  frame(other, b, 3);
+  other.send(JSON.stringify({ toolResult: { id: b, content: [] } }));
+  await typing;
+  assert.equal(previews.length, 3);
+  assert.equal(previews[2]![0], 3);
+  assert.ok(!JSON.stringify(previews).toLowerCase().includes('private'));
+  t.mock.timers.tick(1);
+  assert.deepEqual(previews[3], [1, { ...live, replay: true }]);
+  frame(socket, a, 1);
+  await publish(socket, [1, 2]);
+  assert.equal(previews.length, 4);
+  t.mock.timers.tick(2500);
+  assert.equal(previews[4]![1]?.replay, true);
+  assert.deepEqual(previews[5], [1, null]);
+  t.mock.timers.tick(499);
+  assert.deepEqual(previews[6], [3, null]);
+});
+
+test('a new action replaces a late open frame; cancellation and hiding remove previews immediately', async t => {
+  const { bridge, previews } = fixture(t);
+  const { socket } = await approve(bridge, await bridge.start({ profiles: [] }));
+  await publish(socket, []);
+  await enable(bridge, socket);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const controller = new AbortController();
+  const opening = bridge.tool({ action: 'open', url: 'https://example.org/' }, controller.signal);
+  const a = (await next(socket)).tool.id;
+  await publish(socket, [5]);
+  socket.send(JSON.stringify({ toolResult: { id: a, content: [] } }));
+  await opening;
+  frame(socket, a, 5);
+  await publish(socket, [5]);
+  assert.equal(previews[0]![1]?.tabId, 5);
+  const reading = assert.rejects(bridge.tool({ action: 'read', tabId: 5 }, controller.signal), /cancelled/);
+  const b = (await next(socket)).tool.id;
+  frame(socket, b, 5);
+  frame(socket, a, 5);
+  await publish(socket, [5]);
+  t.mock.timers.tick(3000);
+  assert.equal(previews.length, 3);
+  assert.equal(previews.at(-1)![1]?.label, 'Reading the page');
+  const cancel = next(socket);
+  controller.abort();
+  assert.deepEqual(previews.at(-1), [5, null]);
+  await cancel;
+  await reading;
+  frame(socket, b, 5);
+  const fresh = bridge.tool({ action: 'read' }, new AbortController().signal);
+  const c = (await next(socket)).tool.id;
+  frame(socket, c, 5);
+  socket.send(JSON.stringify({ toolResult: { id: c, content: [] } }));
+  await fresh;
+  const disabled = next(socket);
+  bridge.setPreviews(false);
+  assert.deepEqual(previews.at(-1), [5, null]);
+  assert.deepEqual(await disabled, { previews: false });
+  frame(socket, c, 5);
+  await publish(socket, [5]);
+  t.mock.timers.tick(3000);
+  assert.equal(previews.length, 6);
+});
+
+test('tabs in the same profile remain live when an older request answers out of order', async t => {
+  const { bridge, previews } = fixture(t);
+  const { socket } = await approve(bridge, await bridge.start({ profiles: [] }));
+  await publish(socket, [1, 2]);
+  await enable(bridge, socket);
+  const { signal } = new AbortController();
+  const jobs = [];
+  const ids = [];
+  for (const tabId of [1, 2, 1]) {
+    jobs.push(bridge.tool({ action: 'read', tabId }, signal));
+    ids.push((await next(socket)).tool.id);
+  }
+  const [old, second, latest] = ids;
+  frame(socket, latest, 1);
+  frame(socket, second, 2);
+  socket.send(JSON.stringify({ toolResult: { id: old, content: [] } }));
+  frame(socket, old, 1);
+  frame(socket, latest, 1);
+  frame(socket, second, 2);
+  for (const id of [second, latest]) socket.send(JSON.stringify({ toolResult: { id, content: [] } }));
+  await Promise.all(jobs);
+  assert.deepEqual(
+    previews.map(([tabId, preview]) => preview && tabId),
+    [1, 2, 1, 2],
+  );
+  bridge.stop();
+  assert.deepEqual(
+    previews.slice(-2).map(([, preview]) => preview),
+    [null, null],
+  );
+});
+
+test('losing tab membership, control or the connection retires even a completed preview', async t => {
+  const { bridge, previews } = fixture(t);
+  const { socket } = await approve(bridge, await bridge.start({ profiles: [] }));
+  await enable(bridge, socket);
+  for (const remove of [() => publish(socket, []), () => publish(socket, [5], false), () => leave(bridge, socket)]) {
+    await publish(socket, [5]);
+    const reading = bridge.tool({ action: 'read' }, new AbortController().signal);
+    const id = (await next(socket)).tool.id;
+    frame(socket, id, 5);
+    socket.send(JSON.stringify({ toolResult: { id, content: [] } }));
+    await reading;
+    assert.equal(previews.at(-1)![1]?.tabId, 5);
+    await remove();
+    assert.deepEqual(previews.at(-1), [5, null]);
+  }
 });
 
 test('an aborted action and one unanswered for 60 seconds are cancelled in the panel', async t => {

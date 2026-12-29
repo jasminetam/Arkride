@@ -55,7 +55,6 @@ export class Background {
   #quit: () => void;
   #tray: Tray | null = null;
   #tooltip = '';
-  #working = false;
 
   constructor(window: BrowserWindow, work: () => Work[], quit: () => void) {
     this.#window = window;
@@ -80,7 +79,6 @@ export class Background {
     );
     this.#tray.on('click', () => this.show());
     this.#tooltip = '';
-    this.#working = false;
     this.refresh();
   }
 
@@ -94,11 +92,8 @@ export class Background {
   /** Call when work may have changed. */
   refresh() {
     if (!this.#tray) return;
-    const work = this.#work();
-    const text = tooltip(work);
+    const text = tooltip(this.#work());
     if (text !== this.#tooltip) this.#tray.setToolTip((this.#tooltip = text));
-    if (this.#working && !work.length) notify('Arkride', 'All work is finished', () => this.show());
-    this.#working = work.length > 0;
   }
 
   dispose() {

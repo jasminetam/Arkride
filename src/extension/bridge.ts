@@ -1,12 +1,15 @@
 import type { Bridge } from '../main/preload.ts';
 import { BROWSER_MAX_REQUEST_BYTES, type BrowserToolContent } from '../shared/browser.ts';
+import { BROWSER_PREVIEW_MAX_LENGTH } from '../shared/browserPreview.ts';
 import type { Push } from '../shared/types.ts';
+import type { PreviewSink } from './tabPreviews.ts';
 
 /** What the desktop may ask of the browser. */
 export interface Tools {
   run(id: number, args: unknown): Promise<BrowserToolContent[]>;
   cancel(id: number): void;
   setControl(on: boolean): void;
+  setPreviews?(sink: PreviewSink | null): void;
   /** The connection is gone. */
   stop(): void;
 }
@@ -91,6 +94,9 @@ function session(socket: WebSocket, tools: Tools | undefined, disconnected: () =
     }
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ toolResult }));
   }
+  const sendPreview: PreviewSink = preview => {
+    if (socket.readyState === WebSocket.OPEN && socket.bufferedAmount < BROWSER_PREVIEW_MAX_LENGTH) socket.send(JSON.stringify({ preview }));
+  };
   socket.onmessage = event => {
     let message;
     try {
@@ -104,6 +110,7 @@ function session(socket: WebSocket, tools: Tools | undefined, disconnected: () =
       return;
     }
     if (typeof message?.control === 'boolean') return tools?.setControl(message.control);
+    if (typeof message?.previews === 'boolean') return tools?.setPreviews?.(message.previews ? sendPreview : null);
     if (message?.tool) return void runTool(message.tool.id, message.tool.args);
     if (message?.toolCancel !== undefined) return tools?.cancel(message.toolCancel);
     const request = pending.get(message?.id);

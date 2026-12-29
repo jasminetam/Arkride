@@ -483,9 +483,10 @@ function Sidebar({ onLeave }: { onLeave?: () => void }) {
   const workerId = useStore(state => state.workerId);
   const unread = useStore(state => state.unread);
   const folded = useStore(state => state.folded);
+  const [pinnedIds, setPinnedIds] = useState<string[]>(() => JSON.parse(localStorage.getItem('pinnedSessions') ?? '[]'));
   const scroll = useRef<HTMLDivElement>(null);
   const { byProject, roots, children, greyed } = sidebarSessions(app.sessions);
-  const activity = sidebarActivity(app.sessions, unread);
+  const activity = sidebarActivity(app.sessions, unread, pinnedIds);
   const merged = mergedSessions(app.sessions);
 
   const choose = (id: string) => {
@@ -528,6 +529,25 @@ function Sidebar({ onLeave }: { onLeave?: () => void }) {
       <SessionGlyph entry={entry} merged={merged.get(entry.id)} />
     );
   };
+  const sessionPin = ({ id, title }: SessionInfo) => {
+    const pinned = pinnedIds.includes(id);
+    const label = pinned ? 'Unpin session' : 'Pin session';
+    return (
+      <button
+        className={pinned ? 'icon-button pin' : 'icon-button pin quiet'}
+        title={label}
+        aria-label={`${label}: ${title || 'New session'}`}
+        aria-pressed={pinned}
+        onClick={() => {
+          const next = pinned ? pinnedIds.filter(value => value !== id) : [id, ...pinnedIds];
+          localStorage.setItem('pinnedSessions', JSON.stringify(next));
+          setPinnedIds(next);
+        }}
+      >
+        <Icon name="pin" />
+      </button>
+    );
+  };
   const activitySection = (label: string, entries: SessionInfo[]) => {
     if (!entries.length) return null;
     return (
@@ -550,6 +570,7 @@ function Sidebar({ onLeave }: { onLeave?: () => void }) {
                 <span className="ellipsis">{title}</span>
                 <small className="ellipsis">{project}</small>
               </button>
+              {sessionPin(entry)}
             </div>
           );
         })}
@@ -596,6 +617,7 @@ function Sidebar({ onLeave }: { onLeave?: () => void }) {
             </button>
           )}
           {calling && mark(calling)}
+          {sessionPin(entry)}
           <button className="icon-button quiet" title="Remove session" aria-label={`Remove ${entry.title}`} onClick={() => void removeSession(entry)}>
             <Icon name="close" />
           </button>
@@ -639,6 +661,7 @@ function Sidebar({ onLeave }: { onLeave?: () => void }) {
         {activitySection('Needs Input', activity.needsInput)}
         {activitySection('Unread', activity.unread)}
         {activitySection('Recently Completed', activity.completed)}
+        {activitySection('Pinned Sessions', activity.pinned)}
         {app.peer && <PeerSidebar key={app.peer.name} peer={app.peer} />}
         {app.projects.map(project => {
           const entries = byProject.get(project.id) ?? [];

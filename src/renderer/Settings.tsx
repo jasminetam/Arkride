@@ -12,6 +12,7 @@ import { ModelPicker } from './ModelPicker.tsx';
 import { WEB, WINDOWS } from './platform.ts';
 import { ProviderSetup } from './NasSetup.tsx';
 import { StorageSettings } from './StorageSettings.tsx';
+import { ToolUpdates } from './ToolUpdates.tsx';
 import { errorText, loadModels, loadWebui, set, showWebui, useStore } from './store.ts';
 import { WorkplaceChoice } from './WorkplaceChoice.tsx';
 
@@ -52,6 +53,7 @@ const TABS = [
   ['accounts', 'Accounts'],
   ['assistant', 'Open WebUI'],
   ['mcp', 'MCP servers'],
+  ['updates', 'Tool updates'],
   ['storage', 'Storage'],
 ] as const;
 type Tab = (typeof TABS)[number][0];
@@ -265,6 +267,8 @@ export function Settings() {
   const sharedError = useStore(state => state.webuiError);
   const sharedLoading = useStore(state => state.webuiLoading);
   const [tab, setTab] = useState<Tab>(startTab);
+  const projectId = useStore(state => state.projectId);
+  const [updating, setUpdating] = useState(false);
   /** Accounts chosen here and not saved yet. */
   const [picks, setPicks] = useState<Record<string, AccountIdentity | null>>({});
   /** Accounts turned on or off here and not saved yet, by provider and key. */
@@ -283,7 +287,7 @@ export function Settings() {
   }
   const { webui } = settings;
   const hasKey = key !== '' || app.hasWebuiKey;
-  const immediate = tab === 'mcp' || tab === 'storage';
+  const immediate = tab === 'mcp' || tab === 'updates' || tab === 'storage';
   const done = immediate && settings === initialSettings.current && !key && !Object.keys(picks).length && !Object.keys(toggles).length;
 
   /** Whether the fields still name what the shared list was read with. */
@@ -322,7 +326,7 @@ export function Settings() {
     if (first) setSettings(current => (current.webui.model ? current : { ...current, webui: withModel(current.webui, first.id, found) }));
   };
   const save = async () => {
-    if (busy.current) return;
+    if (busy.current || updating) return;
     busy.current = true;
     setSaving(true);
     setSaveProblem('');
@@ -381,7 +385,7 @@ export function Settings() {
       ref={dialog}
       className={tab === 'omp' ? 'settings' : 'settings settings-wide'}
       aria-labelledby="settings-title"
-      onCancel={event => saving && event.preventDefault()}
+      onCancel={event => (saving || updating) && event.preventDefault()}
       onClose={() => {
         startTab = 'omp';
         set({ settingsOpen: false });
@@ -404,7 +408,17 @@ export function Settings() {
           <h2 id="settings-title">Settings</h2>
           <div className="settings-tabs" role="tablist" aria-label="Settings sections" onKeyDown={onTabKey}>
             {TABS.map(([id, label]) => (
-              <button key={id} type="button" role="tab" id={`settings-tab-${id}`} aria-controls={`settings-${id}`} aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)}>
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                id={`settings-tab-${id}`}
+                aria-controls={`settings-${id}`}
+                aria-selected={tab === id}
+                tabIndex={tab === id ? 0 : -1}
+                disabled={updating}
+                onClick={() => setTab(id)}
+              >
                 {label}
               </button>
             ))}
@@ -598,7 +612,12 @@ export function Settings() {
           </div>
 
           <div {...panel('mcp', tab)}>
-            <McpSettings />
+            {/* Remount after writes so the editor reads the new package pins. */}
+            {!updating && <McpSettings key={projectId} />}
+          </div>
+
+          <div {...panel('updates', tab)}>
+            <ToolUpdates key={projectId} projectId={projectId} disabled={saving || updating} onUpdating={setUpdating} />
           </div>
 
           <div {...panel('storage', tab)}>
@@ -612,11 +631,11 @@ export function Settings() {
               {saveProblem}
             </p>
           )}
-          <button type="button" disabled={saving} onClick={() => dialog.current?.close()}>
+          <button type="button" disabled={saving || updating} onClick={() => dialog.current?.close()}>
             {done ? 'Done' : 'Cancel'}
           </button>
           {!done && (
-            <button className="primary" disabled={saving}>
+            <button className="primary" disabled={saving || updating}>
               {saving ? 'Saving…' : immediate ? 'Save other settings' : 'Save'}
             </button>
           )}
