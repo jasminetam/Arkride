@@ -50,6 +50,8 @@ import type { ChatRef, OpenWebUI } from './webui.ts';
 import type { AgentEvent, Frame, HostToolCall, OmpState, OmpStats, UiFrame, WorkerProgress } from './wire.ts';
 import type { Workspace } from './workspace.ts';
 
+const OVERSIZED_HANDOFF = /handoff input does not fit/i;
+
 /** An Open WebUI worker. Its transcript stays on the server; Arkride keeps only where to find it. */
 interface AssistantRecord {
   id: string;
@@ -355,7 +357,7 @@ export class Session {
   #agents = new Map<string, Agent>();
   #state: SessionState = { todos: [], requests: [], queued: [], removed: [], git: null };
   #finishedReply = false;
-  #overflow: 'pending' | 'handoff' | 'resuming' | 'attempted' | undefined;
+  #overflow: { handoffRejected: boolean } | 'handoff' | 'resuming' | 'attempted' | undefined;
   #gitRunning = false;
   #gitAgain = false;
   #loaded: Promise<void> | null = null;
@@ -898,7 +900,8 @@ export class Session {
       contextPercent: stats.contextUsage?.percent ?? undefined,
       contextWindow: stats.contextUsage?.contextWindow ?? this.#main.meta.contextWindow,
     });
-    return stats.contextUsage?.percent;
+    // omp reports zero percent when it doesn't know the model's window.
+    if (stats.contextUsage?.contextWindow !== 0) return stats.contextUsage?.percent;
   }
 
   #exited(error: Error) {
@@ -1357,7 +1360,7 @@ export class Session {
 
   /** Stops the orchestrator's turn. Workers keep running until they are stopped themselves. */
   async abort() {
-    const recovering = this.#overflow === 'handoff' || this.#overflow === 'pending' || this.#overflow === 'resuming';
+    const recovering = this.#overflow !== undefined && this.#overflow !== 'attempted';
     this.takeOver();
     const outage = this.#outage;
     this.#reportsHalted = true;
@@ -1433,13 +1436,14 @@ export class Session {
     await Promise.all([this.#omp?.stop(), this.#cancelled]);
   }
 
-  async #recoverContext(omp: OmpClient) {
+  async #recoverContext(omp: OmpClient, handoffRejected: boolean) {
     const since = this.#interruptions;
     this.#overflow = 'handoff';
     const current = () => omp === this.#omp && since === this.#interruptions && this.#overflow === 'handoff';
     this.#update(this.#main, { status: 'running', activity: 'Trimming a full context' });
     try {
-      // A handoff needs output space too. Leave a quarter window for estimation error and the next reply.
+      // Leave a quarter window for estimation error and the next reply.
+      const hasRoom = (percent: number | null | undefined) => typeof percent === 'number' && percent >= 0 && percent <= 75;
       let percent: number | null | undefined;
       for (const message of ['/shake', '/shake thinking']) {
         const reply = await omp.request<{ agentInvoked?: boolean }>({ type: 'prompt', message });
@@ -1447,12 +1451,28 @@ export class Session {
         if (reply?.agentInvoked !== false) throw new Error('omp did not confirm the context trim');
         percent = await this.#refreshStats();
         if (!current()) return;
-        if (percent != null && percent <= 75) break;
+        if (hasRoom(percent)) break;
       }
-      if (percent == null || percent > 75) {
-        this.#update(this.#main, { activity: 'Handing off a full context' });
-        await omp.request({ type: 'handoff' });
-        if (!current()) return;
+      if (!hasRoom(percent)) {
+        if (!handoffRejected) {
+          this.#update(this.#main, { activity: 'Handing off a full context' });
+          try {
+            await omp.request({ type: 'handoff' });
+          } catch (error) {
+            if (!OVERSIZED_HANDOFF.test((error as Error).message)) throw error;
+            handoffRejected = true;
+          }
+          if (!current()) return;
+        }
+        if (handoffRejected) {
+          this.#update(this.#main, { activity: 'Compacting a full context' });
+          const result = await omp.request<{ summary: string }>({ type: 'compact' });
+          if (!current()) return;
+          if (!result?.summary?.trim()) throw new Error('omp did not confirm context compaction');
+          percent = await this.#refreshStats();
+          if (!current()) return;
+          if (!hasRoom(percent)) throw new Error('Could not confirm enough room to resume after compaction');
+        }
       }
       this.#overflow = 'resuming';
       void this.#refreshState().catch(() => {}); // The exit handler reports a lost process.
@@ -1475,11 +1495,13 @@ export class Session {
           this.#showWait();
         } else if (frame.status === 'error') {
           if (this.#overflow) this.#overflow = 'attempted';
-          const overflow = /context_length_exceeded|maximum context length|handoff input does not fit/i.test(frame.error?.message ?? '');
+          const message = frame.error?.message ?? '';
+          const handoffRejected = OVERSIZED_HANDOFF.test(message);
+          const overflow = handoffRejected || /context_length_exceeded|maximum context length/i.test(message);
           if (overflow && this.#omp && isActive(this.status) && !this.#reportsHalted && !this.#stopping && !this.#overflow) {
             this.#finishedReply = false;
-            this.#overflow = 'pending';
-            if (frame.sessionSettled) void this.#recoverContext(this.#omp);
+            this.#overflow = { handoffRejected };
+            if (frame.sessionSettled) void this.#recoverContext(this.#omp, handoffRejected);
             return;
           }
           this.#main.transcript.notice('error', frame.error?.message ?? 'The prompt failed');
@@ -1499,7 +1521,7 @@ export class Session {
         return;
       case 'session_settled':
         if (this.#overflow === 'handoff' || this.#overflow === 'resuming') return;
-        if (this.#overflow === 'pending' && this.#omp) return void this.#recoverContext(this.#omp);
+        if (typeof this.#overflow === 'object' && this.#omp) return void this.#recoverContext(this.#omp, this.#overflow.handoffRejected);
         for (const pending of this.#switches.values()) {
           if (pending.steered || pending.started) continue;
           pending.timers.push(setTimeout(() => pending.end(new Error('The orchestrator did not wake the worker')), WAKE_GRACE_MS));
@@ -1727,7 +1749,7 @@ export class Session {
         break;
       case 'agent_start':
         if (this.#overflow === 'resuming' || this.#overflow === 'handoff') this.#overflow = 'attempted';
-        else if (this.#overflow === 'pending') this.#overflow = undefined;
+        else if (typeof this.#overflow === 'object') this.#overflow = undefined;
         if (!this.record.pendingWork) {
           this.record.pendingWork = [];
           this.#host.changed();

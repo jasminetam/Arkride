@@ -537,6 +537,77 @@ for (const [before, after] of [
   });
 }
 
+const fullStats = { cost: 0, tokens: { input: 0, output: 0, cacheWrite: 0 }, contextUsage: { percent: 98, contextWindow: 65536 } };
+const compactStats = { ...fullStats, contextUsage: { percent: 40, contextWindow: 65536 } };
+const compacted = { summary: 'Work so far', tokensBefore: 64454, firstKeptEntryId: 'turn' };
+
+for (const explicit of [false, true]) {
+  test(`an oversized ${explicit ? 'explicit' : 'automatic'} handoff compacts once without replay`, async t => {
+    const replies: Record<string, object> = {
+      get_session_stats: explicit ? { ...fullStats, contextUsage: undefined } : fullStats,
+      handoff: ({ id }: { id: string }) => [{ type: 'response', id, success: false, error: oversizedHandoff }],
+      compact: ({ id }: { id: string }) => {
+        replies.get_session_stats = compactStats;
+        return [{ type: 'session_settled' }, { type: 'response', id, success: true, data: compacted }];
+      },
+    };
+    const { receive, sent, session } = await fakeSession(t, replies);
+    replies.prompt = { agentInvoked: false };
+    const failure = explicit ? overflow : { ...overflow, error: { message: oversizedHandoff } };
+    await receive({ ...failure, sessionSettled: false });
+    await receive({ type: 'session_settled' });
+    assert.equal(session.status, 'running');
+    await receive({ type: 'agent_start' });
+    await receive(failure);
+    const commands = sent.filter(c => ['prompt', 'handoff', 'compact', 'resume'].includes(c.type)).map(c => c.message ?? c.type);
+    assert.deepEqual(commands, ['Go', '/shake', '/shake thinking', ...(explicit ? ['handoff'] : []), 'compact', 'resume']);
+    assert.equal(session.status, 'failed');
+    assert.equal(session.record.completedAt, null);
+  });
+}
+
+for (const [reason, result, stats] of [
+  ['an empty result', {}, compactStats],
+  ['a rejected request', null, compactStats],
+  ['unchanged usage', compacted, fullStats],
+  ['unknown usage', compacted, { ...fullStats, contextUsage: undefined }],
+  ['an unknown window', compacted, { ...fullStats, contextUsage: { contextWindow: 0, percent: 0 } }],
+] as const) {
+  test(`an oversized handoff stops after compaction with ${reason}`, async t => {
+    const replies: Record<string, object> = {
+      get_session_stats: fullStats,
+      compact: ({ id }: { id: string }) => {
+        replies.get_session_stats = stats;
+        return [result ? { type: 'response', id, success: true, data: result } : { type: 'response', id, success: false, error: oversizedHandoff }];
+      },
+    };
+    const { receive, sent, session } = await fakeSession(t, replies);
+    replies.prompt = { agentInvoked: false };
+    await receive({ ...overflow, error: { message: oversizedHandoff } });
+    const commands = sent.filter(c => ['handoff', 'compact', 'resume'].includes(c.type)).map(c => c.type);
+    assert.deepEqual(commands, ['compact']);
+    assert.equal(session.status, 'failed');
+    assert.equal(session.record.completedAt, null);
+  });
+}
+
+test('stopping during compaction prevents a late resume', async t => {
+  const replies: Record<string, object> = { get_session_stats: fullStats, compact: () => [] };
+  const { receive, sent, session } = await fakeSession(t, replies);
+  replies.prompt = { agentInvoked: false };
+  await receive({ ...overflow, error: { message: oversizedHandoff } });
+  const compact = sent.find(c => c.type === 'compact')!;
+  await session.abort();
+  replies.get_session_stats = compactStats;
+  await receive({ type: 'response', id: compact.id, success: true, data: compacted });
+  assert.equal(
+    sent.some(c => c.type === 'resume'),
+    false,
+  );
+  assert.equal(session.status, 'idle');
+  assert.equal(session.record.completedAt, null);
+});
+
 test('a context overflow hands off and resumes once without replaying the prompt', async t => {
   const replies: Record<string, object> = {};
   const { receive, sent, session } = await fakeSession(t, replies);
@@ -585,10 +656,10 @@ test('stopping during a handoff prevents a late resume', async t => {
   assert.equal(session.status, 'idle');
 });
 
-test('a failed handoff never resumes the overflowing context', async t => {
+test('an unrelated handoff failure never compacts or resumes the overflowing context', async t => {
   const replies: Record<string, object> = {
     get_session_stats: { cost: 0, tokens: { input: 0, output: 0, cacheWrite: 0 } },
-    handoff: ({ id }: { id: string }) => [{ type: 'response', id, success: false, error: oversizedHandoff }],
+    handoff: ({ id }: { id: string }) => [{ type: 'response', id, success: false, error: 'Service unavailable' }],
   };
   const { receive, sent, session } = await fakeSession(t, replies);
   replies.prompt = { agentInvoked: false };
@@ -603,7 +674,7 @@ test('a failed handoff never resumes the overflowing context', async t => {
     true,
   );
   assert.equal(
-    sent.some(c => c.type === 'resume'),
+    sent.some(c => c.type === 'compact' || c.type === 'resume'),
     false,
   );
   assert.equal(session.status, 'failed');
