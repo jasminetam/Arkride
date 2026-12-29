@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { AppSnapshot } from '../shared/types.ts';
-import { LIVE_LOG_LIMIT, loopbackUrls, type LiveRoots, type LiveViewAction, type LiveViewState, type ServeState, type TerminalState } from '../shared/live.ts';
+import { LIVE_LOG_LIMIT, loopbackUrls, type LiveRect, type LiveRoots, type LiveViewAction, type LiveViewState, type ServeState, type TerminalState } from '../shared/live.ts';
 import { Icon } from './Icon.tsx';
 import { errorText } from './store.ts';
 import './liveHub.css';
@@ -344,8 +344,22 @@ function Terminal({ id, live, terminal, cwd, openUrl }: { id: string; live: Live
   );
 }
 
-/** Any dialog, such as Missions, Settings or the sidebar drawer, would sit under the native view. */
-const covering = () => !!document.querySelector('dialog[open]');
+/** Page overlays drawn outside dialogs and popovers: the error and notice toasts. */
+const OVERLAYS = '.error-bar, .notice-bar';
+
+/**
+ * The native view draws over all page content, so it hides while anything floats above its rect:
+ * any dialog, such as Missions, Settings or the sidebar drawer, or an open popover or toast that overlaps it.
+ */
+function covering(rect: LiveRect | null) {
+  if (document.querySelector('dialog[open]')) return true;
+  if (!rect) return false;
+  for (const element of document.querySelectorAll(`:popover-open, ${OVERLAYS}`)) {
+    const box = element.getBoundingClientRect();
+    if (box.width && box.height && box.left < rect.x + rect.width && box.right > rect.x && box.top < rect.y + rect.height && box.bottom > rect.y) return true;
+  }
+  return false;
+}
 
 function Browser({ id, live, controlRef }: { id: string; live: Live; controlRef: RefObject<BrowserControl | undefined> }) {
   const [state, setState] = useState<LiveViewState | null>(null);
@@ -355,6 +369,9 @@ function Browser({ id, live, controlRef }: { id: string; live: Live; controlRef:
   const [preview, setPreview] = useState('');
   const [error, setError] = useState('');
   const placeholder = useRef<HTMLDivElement>(null);
+  // The rect the page was last placed at, which overlays are tested against.
+  const placed = useRef<LiveRect | null>(null);
+  const recheck = useRef(() => {});
   const editing = useRef(false);
   const { call } = window.arkride;
 
@@ -428,15 +445,32 @@ function Browser({ id, live, controlRef }: { id: string; live: Live; controlRef:
   }, [call, id, live, navigate]);
 
   useEffect(() => {
-    const update = () => setCovered(covering());
-    update();
+    let frame = 0;
+    const evaluate = () => {
+      frame = 0;
+      setCovered(covering(placed.current));
+    };
+    // Anchored popovers take their final position only after the frame that opened them.
+    const update = () => {
+      if (!frame) frame = requestAnimationFrame(evaluate);
+    };
+    recheck.current = update;
+    evaluate();
     const observer = new MutationObserver(update);
-    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
-    return () => observer.disconnect();
+    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['open', 'popover', 'class', 'style'] });
+    // Popovers fire toggle on themselves without bubbling.
+    document.addEventListener('toggle', update, true);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      document.removeEventListener('toggle', update, true);
+      recheck.current = () => {};
+    };
   }, []);
 
   useEffect(() => {
     const node = placeholder.current;
+    if (!active) placed.current = null;
     if (!active || covered || !node) return;
     let frame = 0;
     // The native view draws over everything, so it covers only the part of its box the scrolling pane shows.
@@ -453,8 +487,10 @@ function Browser({ id, live, controlRef }: { id: string; live: Live; controlRef:
         right = Math.min(right, paneLeft + scroller.clientWidth);
         bottom = Math.min(bottom, paneTop + scroller.clientHeight);
       }
-      const action: LiveViewAction = right > left && bottom > top ? { type: 'show', rect: { x: left, y: top, width: right - left, height: bottom - top } } : { type: 'hide' };
-      void live.view(action).then(setState, error => setError(errorText(error)));
+      const rect = right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : null;
+      placed.current = rect;
+      void live.view(rect ? { type: 'show', rect } : { type: 'hide' }).then(setState, error => setError(errorText(error)));
+      recheck.current();
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(place);
@@ -477,6 +513,18 @@ function Browser({ id, live, controlRef }: { id: string; live: Live; controlRef:
       void live.view({ type: 'hide' }).catch(() => {});
     };
   }, [active, covered, live]);
+
+  // While covered nothing places the page, so overlays moving or scrolling are checked against the last rect.
+  useEffect(() => {
+    if (!covered) return;
+    const update = () => recheck.current();
+    window.addEventListener('resize', update);
+    document.addEventListener('scroll', update, true);
+    return () => {
+      window.removeEventListener('resize', update);
+      document.removeEventListener('scroll', update, true);
+    };
+  }, [covered]);
 
   const shown = active ? state : null;
   const url = shown?.url ?? '';
@@ -542,7 +590,7 @@ function Browser({ id, live, controlRef }: { id: string; live: Live; controlRef:
       )}
       <div ref={placeholder} className="live-view">
         {!active && <p className="faint">Serve the folder, or start your dev server in the terminal and open its local address.</p>}
-        {active && covered && <p className="faint">The page is hidden while a dialog is open.</p>}
+        {active && covered && <p className="faint">The page is hidden while something is open over it.</p>}
       </div>
     </section>
   );

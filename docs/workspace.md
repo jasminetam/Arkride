@@ -30,7 +30,7 @@ Choose **Start terminal** to type your own commands. They run in the selected fo
 
 Once your dev server runs, choose one of the **Open** buttons for a local address in the terminal output, or type the address and press Enter. **Use preview** opens a running preview. The browser opens only local addresses on `127.0.0.1`, `localhost` or `[::1]`. Links elsewhere are blocked, with an option to open them in the system browser. Pages have their own cookies and storage, which aren’t kept after you quit Arkride.
 
-The terminal and browser are only in the desktop app, not the browser extension or NAS clients. The page is hidden while a dialog such as Missions or Settings is open. Switching to another view or session leaves the terminal running. Removing the session or quitting Arkride stops it.
+The terminal and browser are only in the desktop app, not the browser extension or NAS clients. The page is hidden while a dialog such as Missions or Settings is open, and while a menu, model picker or notice overlaps it. Switching to another view or session leaves the terminal running. Removing the session or quitting Arkride stops it.
 
 ## Checkpoints
 
